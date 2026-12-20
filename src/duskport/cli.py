@@ -16,11 +16,14 @@ from duskport.assets.ui_scanner import apply_ui_overrides, scan_ui_assets
 from duskport.config import AppConfig, load_config
 from duskport.engines.detector import build_default_registry, detect_engine
 from duskport.engines.ps1 import (
+    PS1DiscRebuildError,
     auto_recognize_kfont,
     export_sheet_png,
     extract_twilight_ir,
+    find_psxiso_tools,
     load_kfont_chunk,
     load_tbl_map,
+    rebuild_ps1_disc,
     save_tbl_json,
 )
 from duskport.ingest.archive import batch_ingest_directory, ingest_path
@@ -57,6 +60,9 @@ def cmd_doctor(cfg: AppConfig, _args: argparse.Namespace) -> int:
         found = shutil.which(name)
         status = f"已就绪 ({found})" if found else "未安装（可选/按需）"
         print(f"  {name:<12} : {status}")
+    dumpsxiso_bin, mkpsxiso_bin = find_psxiso_tools()
+    print(f"  {'dumpsxiso':<12} : {f'已就绪 ({dumpsxiso_bin})' if dumpsxiso_bin else '未安装（PS1 重打包按需）'}")
+    print(f"  {'mkpsxiso':<12} : {f'已就绪 ({mkpsxiso_bin})' if mkpsxiso_bin else '未安装（PS1 重打包按需）'}")
     print(f"  {'ANDROID_HOME':<12} : {cfg.android_home or '未配置（可用 --prepare-only 或云端 CI 编译底座）'}")
     print("-" * 48)
     rt = RuntimeManager(cfg.android_shell_path)
@@ -328,6 +334,76 @@ def cmd_ps1_twilight(cfg: AppConfig, args: argparse.Namespace) -> int:
     return 0
 
 
+def _find_default_source_disc(raw_dir: Path) -> Path | None:
+    if not raw_dir.is_dir():
+        return None
+    candidates = [
+        p
+        for p in raw_dir.rglob("*")
+        if p.is_file() and p.suffix.lower() in {".bin", ".iso"}
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda p: p.stat().st_size)
+
+
+def cmd_ps1_rebuild_iso(cfg: AppConfig, args: argparse.Namespace) -> int:
+    catalog = GameCatalog(cfg.catalog_db_path)
+    rec = _require_game(catalog, args.game_id)
+    work_dir = cfg.game_work_dir(rec.game_id) / "ps1_rebuild"
+
+    if args.source_disc:
+        source_disc = Path(args.source_disc).resolve()
+    else:
+        source_disc = _find_default_source_disc(cfg.game_work_dir(rec.game_id) / "raw")
+        if source_disc is None:
+            raise SystemExit(
+                f"错误：未在 {cfg.game_work_dir(rec.game_id) / 'raw'} 下找到 .bin/.iso 原版镜像，请使用 --source-disc 指定。"
+            )
+
+    overlay_dir = Path(args.overlay).resolve()
+    out_dir = Path(args.out_dir).resolve() if args.out_dir else (cfg.dist_path / f"{rec.game_id}_zh")
+    base_name = args.name or f"{rec.title}_zh"
+    out_bin = out_dir / f"{base_name}.bin"
+    out_cue = out_dir / f"{base_name}.cue"
+
+    try:
+        report = rebuild_ps1_disc(
+            source_disc=source_disc,
+            overlay_dir=overlay_dir,
+            out_bin=out_bin,
+            out_cue=out_cue,
+            work_dir=work_dir,
+            reuse_dump=bool(args.reuse_dump),
+        )
+    except PS1DiscRebuildError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+
+    import json
+
+    report_path = out_dir / "rebuild_report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(f"PS1 光盘无损重建完成：{out_bin}")
+    print(f"  CUE 清单：{out_cue} -> FILE \"{report['cue_file_ref']}\" BINARY")
+    print(
+        f"  镜像体积：{report['bin_size_bytes']:,} B | 扇区：{report['sector_size']}/{report['user_offset']} | "
+        f"卷标：{report['volume_id']} | BOOT：{report['boot_id']} | 文件数：{report['file_count']}"
+    )
+    print(f"  License 保留：{'是' if report['has_license'] else '否'} | XML 文件类型分布：{report['xml_type_counts']}")
+    for pf in report["patched_files"]:
+        extra = ""
+        if pf.get("cdb_valid"):
+            extra = f" | CDB 槽位 {pf['valid_slots']}/{pf['slot_count']}"
+        print(
+            f"  已校验覆盖：{pf['disc_path']} | LBA={pf['lba']} | {pf['size_bytes']:,} B | "
+            f"SHA-256={pf['sha256'][:12]}…{extra}"
+        )
+    print(f"  校验报告：{report_path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="duskport",
@@ -389,6 +465,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_tw.add_argument("--chunk", type=int, default=0, help="KFONT.CDB 子块序号（默认 0=序章）")
     p_tw.add_argument("--script", default=None, help="相对 cdb/ 的剧本子块路径")
     p_tw.set_defaults(func=cmd_ps1_twilight)
+
+    p_rb = sub.add_parser("ps1-rebuild-iso", help="基于 dumpsxiso + mkpsxiso 无损重建并校验 PS1 中文镜像")
+    p_rb.add_argument("game_id")
+    p_rb.add_argument("--overlay", required=True, help="补丁文件根目录（按光盘相对路径存放）")
+    p_rb.add_argument("--out-dir", default=None, help="输出镜像目录（默认 dist/<game_id>_zh）")
+    p_rb.add_argument("--name", default=None, help="输出文件主名（不含 .bin/.cue）")
+    p_rb.add_argument("--source-disc", default=None, help="原版 .bin/.iso 镜像路径（默认自动在 raw/ 下查找）")
+    p_rb.add_argument("--reuse-dump", action="store_true", help="复用已有的 dumpsxiso 解包基线与 disc_layout.xml")
+    p_rb.set_defaults(func=cmd_ps1_rebuild_iso)
 
     return parser
 

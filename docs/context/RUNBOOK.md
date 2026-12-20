@@ -53,14 +53,15 @@
   .\.venv\Scripts\duskport.exe qa "<game_id>"
   ```
 
-### 6. 《探索篇》序章增量补丁镜像重建（`mkpsxiso`）
-- 状态：**未执行**（阻塞：本机未安装 `mkpsxiso`）。
-- 前置条件：安装开源 `mkpsxiso` 并加入 `PATH`，且本地存在 `dist/黄昏症候群探索篇_cap0_zh/mkpsxiso.xml`。
+### 6. 《探索篇》序章无损中文镜像重建（`duskport ps1-rebuild-iso`）
+- 状态：**已在本机执行并通过字节/结构校验**（`2026-12-20`）；**尚未在 PS1 模拟器中完成启动与人眼字效验收**。
+- 前置条件：已安装开源 `mkpsxiso v2.30`（含 `dumpsxiso` 与 `mkpsxiso`），本地存在原版镜像及补丁目录 `dist/黄昏症候群探索篇_cap0_zh/`。
 - 命令：
   ```powershell
-  mkpsxiso "dist\黄昏症候群探索篇_cap0_zh\mkpsxiso.xml"
+  .\.venv\Scripts\duskport.exe ps1-rebuild-iso "黄昏症候群探索篇_ebc99779" --overlay "dist\黄昏症候群探索篇_cap0_zh" --out-dir "dist\黄昏症候群探索篇_cap0_zh" --name "黄昏症候群 探索篇 (ZH-CAP0)"
   ```
-- 验收标准：生成 `.bin/.cue` 后须在 PS1 模拟器启动至序章，人工确认中文字形、描边、断行及对话推进正常。
+- 已验证结果（`2026-12-20`）：生成 `dist/黄昏症候群探索篇_cap0_zh/黄昏症候群 探索篇 (ZH-CAP0).bin`（`636,519,408 B`）与规范化 `.cue`；保留 `<license>` 与全部 50 个 `mixed` 音视频文件（`data: 51, mixed: 50`），总文件数 `101`，`BOOT=SLPS_001.02`；镜像内 `KFONT.CDB`（41 扇区/855 块含 854 字模）与 `K0LINK.CDB`（9 扇区/142 块）SHA-256 与补丁文件完全一致。
+- 待完成验收：在 DuckStation / RetroArch 等 PS1 模拟器加载 `.cue` 启动至序章，人工确认中文字形、描边、断行及对话推进正常。
 
 ### 7. Android 环境引导与运行时 `.so` 底座编译
 - 状态：**未执行**（本机暂缺 Android SDK/NDK、`CMake`、`Ninja` 与 `Gradle`）。

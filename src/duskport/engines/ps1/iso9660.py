@@ -244,17 +244,31 @@ def generate_mkpsxiso_xml(
 
     raw_files = layout.get("files", [])
     assert isinstance(raw_files, list)
+    dir_nodes: dict[tuple[str, ...], ET.Element] = {(): dir_tree}
+
+    def _get_or_create_dir(parts: tuple[str, ...]) -> ET.Element:
+        if parts in dir_nodes:
+            return dir_nodes[parts]
+        parent = _get_or_create_dir(parts[:-1])
+        node = ET.SubElement(parent, "dir", name=parts[-1])
+        dir_nodes[parts] = node
+        return node
+
     for item in raw_files:
         if not isinstance(item, dict) or item.get("is_dir"):
             continue
-        rel_path = str(item["path"])
+        rel_path = str(item["path"]).replace("\\", "/").strip("/")
+        if not rel_path:
+            continue
         src_path = files_root / rel_path
         if not src_path.is_file():
             continue
+        parts = tuple(p for p in rel_path.split("/") if p)
+        parent_node = _get_or_create_dir(parts[:-1])
         ET.SubElement(
-            dir_tree,
+            parent_node,
             "file",
-            name=rel_path,
+            name=parts[-1],
             type="data",
             source=src_path.as_posix(),
         )

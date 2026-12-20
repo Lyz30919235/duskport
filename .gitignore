@@ -29,3 +29,5 @@ android-shell/prebuilt_jniLibs/
 assets/fonts/*.ttf
 assets/fonts/*.otf
 assets/fonts/*.ttc
+.agents/project-memory/
+.agents/rules/agy-project-memory.md

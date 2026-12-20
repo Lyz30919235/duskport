@@ -46,4 +46,5 @@
 
 - 修改源码或测试后，必须运行 `.\.venv\Scripts\pytest.exe -v` 验证回归通过，并在涉及 CLI 入口时运行相关只读子命令（如 `.\.venv\Scripts\duskport.exe doctor` 或 `--help`）。
 - 修改基础文档后，必须核验本次改动涉及的相对链接有效、无私有绝对路径或密钥泄露、职责单一且未覆盖既有成果。
+- 涉及二进制容器或光盘镜像回封时，必须直接从最终输出产物读取并核验字节一致性（SHA-256）、容量/内存上限及脚本往返解码无误；报告结论时严禁将结构/字节校验混同为模拟器或真机实测验收。
 - 所有核验结论必须注明日期、对象与范围，详见 [docs/context/NOW.md](docs/context/NOW.md) 与 [docs/context/RUNBOOK.md](docs/context/RUNBOOK.md)。

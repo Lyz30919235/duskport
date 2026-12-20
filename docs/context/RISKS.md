@@ -9,7 +9,7 @@
 | R-002 | 中 | 《探索篇》序章中文 `KFONT.CDB` 超出原盘扇区槽位，且尚未在 PS1 模拟器实机验收 | `KFONT.CDB` 原 `602,112B` → 新 `628,736B`（`+26,624B`，+13 扇区）；本机未装 `mkpsxiso` | 未覆盖原盘镜像；已输出独立补丁包与 `mkpsxiso.xml`；待安装 `mkpsxiso` 重打包后在模拟器实测显存页、字形描边、换行与对话推进 | 阻塞/待验证 |
 | R-003 | 中 | Android 原生运行时 `.so` 底座与 APK 尚未真实编译或真机验收 | `duskport doctor` 显示 `ANDROID_HOME`/`cmake`/`ninja`/`gradle` 未安装，三套 `.so` 均处于“待编译”；CI 工作流尚未在 GitHub 运行 | 已编写本地引导脚本 `setup_windows_env.ps1` 与 GitHub Actions 工作流；待环境或仓库就绪后完成首轮真实编译与真机安装验收 | 待验证 |
 | R-004 | 中 | 《探索篇》其余 9 个剧本块及《究明篇》《再会篇》的码表与压缩格式复用性未验证 | 仅《探索篇》序章 `K0LINK/chunk_013.bin` + `KFONT/chunk_000.bin` 完成零残留实盘验证；其余两部仅完成 `scan` | 批量开翻前必须逐块检查 `human_decompress_all` 完整性与图谱抽样核对，禁止直接套用 `CAP0` 汉字表 | 待核实 |
-| R-005 | 中 | GitHub 公共仓库尚未完成创建与推送验证 | 本机未安装 `gh` CLI，SSH 尚未信任主机密钥；远程推送结果将在 Step 5 实测后修订 | 绝不伪造“已推送”；若外部仓库缺失，如实记录待用户建仓/登录后推送的一步命令 | 待核实 |
+| R-005 | 中 | GitHub 公共仓库尚未建立，暂无法完成远程同步推送 | `2026-12-20` 实测：`git ls-remote https://github.com/Lyz30919235/duskport.git` 返回 `Repository not found`（退出码 `128`）；本机未装 `gh` CLI，SSH 主机密钥未验证 | 已完成本地 Git 合规提交（`06499eb`）；待用户在 GitHub 新建公共仓库并告知 URL（或安装登录 `gh`）后立即绑定 `origin` 并推送 | 阻塞 |
 | R-006 | 低 | 早期 `TranslationQA` 按整条字符串估算行宽，将 `[nl]` 控制标签计入宽度产生 52 条误报 | 《探索篇》序章 QA 报告：`error=0`，`LINE_TOO_WIDE=52`（多为已含 `[nl]` 的多行台词） | 后续可优化 `TranslationQA` 在检查行宽前先按 `[nl]` 切段并剥离 `[ctrl:XXXX]`；当前以人工审校 CSV 核对显示宽度 | 待优化 |
 | R-007 | 低 | 商业加密 PC `XP3` 封包与压缩型 `NSA`（SPB/LZSS）暂不支持直接纯 Python 解包 | `xp3.py` 遇 `FLAG_ENCRYPTED` 抛 `EncryptedXP3Error`；`nsa.py` 遇 `comp_type != 0` 抛 `NSAError` | 均已实现显式诊断异常，避免静默损坏；预留 `decrypt_hook` 扩展位 | 已知限制 |
 | R-008 | 低 | `assets/fonts/` 尚未放置分发用开源字体文件 | 序章中文字库预览与重建当前引用系统字体 | 打包分发 APK 前须确认采用明确开源授权字体（如思源黑体 / 霞鹜文楷） | 待办 |

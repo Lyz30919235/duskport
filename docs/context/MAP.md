@@ -37,7 +37,7 @@
 | 工具 / 资产 | 当前状态 | 备注 |
 | :--- | :--- | :--- |
 | `python` / `.venv` | 已就绪 | 可运行全部纯 Python 流水线与 `pytest` |
-| `git` | 已就绪 | 全局已配 `credential.helper=manager` 与 `init.defaultbranch=main` |
+| `git` | 已就绪 | 全局已配 `credential.helper=manager`、`init.defaultbranch=main`；远程 `origin` 为公共仓库 `https://github.com/Lyz30919235/duskport.git` |
 | `java` / `javac` | 已就绪 | JDK 21 |
 | `aria2c` / `7z` / `cmake` / `ninja` / `gradle` | 未安装 | 可选或按需安装 |
 | `mkpsxiso` | 未安装 | 《探索篇》增量镜像重打包前置工具 |

@@ -19,6 +19,7 @@ from .kfont import (
     load_kfont_chunk,
     load_tbl_map,
     rebuild_kfont_for_chinese,
+    recognize_kfont_with_cache,
     render_cjk_glyph_4bpp,
     save_kfont_chunk,
     save_tbl_json,
@@ -26,9 +27,11 @@ from .kfont import (
 from .text_probe import analyze_ps1_unpacked, apply_sjis_inplace, extract_sjis_entries
 from .tim import TIMInfo, scan_tim_headers
 from .twilight_script import (
+    TWILIGHT_EXPLORATION_CHAPTERS,
     extract_twilight_ir,
     parse_twilight_chunk,
     rebuild_kfont_chinese_compat,
+    rebuild_kfont_chinese_safe,
     rebuild_twilight_chunk,
     script_id_to_char,
 )
@@ -45,6 +48,7 @@ __all__ = [
     "PS1DiscImage",
     "PS1DiscRebuildError",
     "TIMInfo",
+    "TWILIGHT_EXPLORATION_CHAPTERS",
     "analyze_ps1_unpacked",
     "apply_sjis_inplace",
     "auto_recognize_kfont",
@@ -64,9 +68,11 @@ __all__ = [
     "patch_dumpsxiso_xml",
     "patch_file_in_place",
     "rebuild_kfont_chinese_compat",
+    "rebuild_kfont_chinese_safe",
     "rebuild_kfont_for_chinese",
     "rebuild_ps1_disc",
     "rebuild_twilight_chunk",
+    "recognize_kfont_with_cache",
     "render_cjk_glyph_4bpp",
     "save_kfont_chunk",
     "save_tbl_json",

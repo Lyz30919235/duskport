@@ -17,13 +17,13 @@
 | `src/duskport/engines/base.py` / `detector.py` | `EngineAdapter` 与 `TranspileAdapter` 抽象基类、引擎指纹评分与注册表 |
 | `src/duskport/engines/kirikiri/` | 纯 Python `XP3` 读写、KAG `.ks` 解析回写与 `Config.tjs` 字体注入 |
 | `src/duskport/engines/nscripter/` | 纯 Python `nscript.dat` (XOR `0x84`)、`NSA` 读写与 `0.txt` UTF-8 转换 |
-| `src/duskport/engines/ps1/` | 纯 Python ISO9660/Mode2、`.CDB`、`TIM` 扫描、Human LZ/RLE、`KFONT` 16×16 4bpp 识别/重建、《黄昏症候群》剧本重编与基于 `dumpsxiso`+`mkpsxiso` 的无损重建校验（`disc_rebuild.py`） |
+| `src/duskport/engines/ps1/` | 纯 Python ISO9660/Mode2、`.CDB`、`TIM` 扫描、Human LZ/RLE 完整指令集（含 Delta 步进与 35B LZ 上限）、`KFONT` 16×16 4bpp 识别/52 扇区安全重建、《黄昏症候群》全 6 章剧本重编与基于 `dumpsxiso`+`mkpsxiso` 的无损重建校验（`disc_rebuild.py`） |
 | `src/duskport/assets/` | 编码探测与 CJK 折行、开源中文字体查找/部署、UI 图片扫描与覆盖 |
 | `src/duskport/translate/` | 控制符占位保护、动态术语人设注入、提示词组装、Gemini/OpenAI/Ollama/Mock 客户端、QA 质检、断点续翻与审校 CSV/JSON |
 | `src/duskport/android/` | 双模式体积路由打包（`standalone`/`external`）、Gradle 属性驱动与底座 `.so` 检查 |
 | `android-shell/` | 自研 Android Gradle + Kotlin 封装模板工程（`kirikiri`/`nscripter`/`ps1` × `standalone`/`external`）与引导/编译脚本 |
 | `.github/workflows/build-android-runtimes.yml` | GitHub Actions 手动触发交叉编译 Android `.so` 底座工作流 |
-| `tests/` | 自动化单元测试与合成样本端到端测试（9 个测试文件，共 29 项；含 `tests/test_ps1_rebuild.py`） |
+| `tests/` | 自动化单元测试与合成样本端到端测试（9 个测试文件，共 32 项；含 `tests/test_ps1_rebuild.py`） |
 | `docs/context/` | 专题上下文文档与 `history/` 历史索引 |
 
 ## 二、核心依赖与版本

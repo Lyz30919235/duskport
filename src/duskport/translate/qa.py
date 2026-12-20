@@ -87,9 +87,10 @@ class TranslationQA:
                 )
             )
 
-        # 行宽检查（跳过包含 \n 的多行文本逐段判断）
+        # 行宽检查（先将 [nl] 视作真实换行，再剥离其余控制标签后逐段判断）
+        width_dst = _TAG_STRIP_RE.sub("", dst.replace("[nl]", "\n"))
         max_cols = self.max_line_width * 2
-        for seg in clean_dst.splitlines():
+        for seg in width_dst.splitlines():
             if display_width(seg) > max_cols:
                 issues.append(
                     QAIssue(

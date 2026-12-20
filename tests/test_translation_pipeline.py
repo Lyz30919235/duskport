@@ -97,3 +97,16 @@ def test_pipeline_resume_qa_and_locked_review(tmp_path: Path) -> None:
     final_lines, _ = pipeline2.run(ir, cache_path=cache_path)
     assert mock2.call_count == 0
     assert final_lines[0].dst == "人工精校：这里是樱丘学园！[p]"
+
+
+def test_qa_splits_nl_tag_for_line_width() -> None:
+    qa = TranslationQA(max_line_width=16)
+    line = DuskIRLine(
+        id="cap0:seg001:t00",
+        file="cap0",
+        line_no=1,
+        src="テスト[nl]テスト[nl]テスト",
+        dst="今天放学之后去旧校舍看看[nl]听说三楼的女厕所里有花子[nl]不过大家好像都有点害怕呢[ctrl:8408]",
+    )
+    issues = qa.check_line(line)
+    assert all(i.code != "LINE_TOO_WIDE" for i in issues)

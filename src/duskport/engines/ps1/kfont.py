@@ -295,6 +295,69 @@ def auto_recognize_kfont(
     return results
 
 
+def recognize_kfont_with_cache(
+    bank: KFontBank,
+    known_glyph_hash_map: dict[str, str],
+    base_slot: int = 0x10E,
+    font_paths: list[Path] | None = None,
+) -> list[dict[str, object]]:
+    """按 128B 字模 SHA-256 精确复用已知字库映射，仅对未命中槽位执行本地点阵模板识别。"""
+    import hashlib
+
+    entries: list[dict[str, object]] = [
+        {
+            "id": idx,
+            "hex": f"0x{idx:04X}",
+            "char": SYSTEM_PREFIX_MAP.get(idx, f"<{idx:03X}>"),
+            "confidence": 1.0 if idx in SYSTEM_PREFIX_MAP else 0.0,
+            "source": "prefix",
+            "top3": [],
+        }
+        for idx in range(min(base_slot, len(bank.glyphs)))
+    ]
+
+    miss_indices: list[int] = []
+    miss_glyphs: list[bytes] = []
+
+    for idx in range(base_slot, len(bank.glyphs)):
+        g = bank.glyphs[idx]
+        h = hashlib.sha256(g).hexdigest()
+        if h in known_glyph_hash_map:
+            ch = known_glyph_hash_map[h]
+            entries.append(
+                {
+                    "id": idx,
+                    "hex": f"0x{idx:04X}",
+                    "char": ch,
+                    "confidence": 1.0,
+                    "source": "cap0_exact",
+                    "top3": [{"char": ch, "score": 1.0}],
+                }
+            )
+        else:
+            miss_indices.append(idx)
+            miss_glyphs.append(g)
+
+    if miss_glyphs:
+        # auto_recognize_kfont 会强制将 0..3 映射为 SYSTEM_PREFIX_MAP，这里补齐 4 个空白前缀规避
+        padded_sub = KFontBank(clut=bank.clut, glyphs=[b"\x44" * GLYPH_BYTES] * 4 + miss_glyphs)
+        recognized = auto_recognize_kfont(padded_sub, font_paths=font_paths)[4:]
+        for slot_idx, rec in zip(miss_indices, recognized):
+            entries.append(
+                {
+                    "id": slot_idx,
+                    "hex": f"0x{slot_idx:04X}",
+                    "char": rec["char"],
+                    "confidence": rec["confidence"],
+                    "source": "template",
+                    "top3": rec.get("top3", []),
+                }
+            )
+
+    entries.sort(key=lambda e: int(e["id"]))
+    return entries
+
+
 def save_tbl_json(entries: list[dict[str, object]], out_path: Path) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -310,11 +373,12 @@ def render_cjk_glyph_4bpp(
     char: str,
     font_path: Path,
     font_size: int = 14,
+    crisp: bool = False,
 ) -> bytes:
     """将单个中文字符渲染为兼容《黄昏症候群》CLUT 的 16×16 4bpp 描边点阵（128 字节）。
 
     像素槽映射：
-    - 0/1/2/3：字体前景核心与灰阶抗锯齿（0=最亮白）
+    - 0/1/2/3：字体前景核心与灰阶抗锯齿（0=最亮白；`crisp=True` 时仅用 0 以显著提升 LZ 压缩率）
     - 4：透明背景
     - 6：1px 暗色外描边
     """
@@ -330,17 +394,23 @@ def render_cjk_glyph_4bpp(
     src = canvas.load()
 
     grid = [[4 for _ in range(GLYPH_SIZE)] for _ in range(GLYPH_SIZE)]
-    for y in range(GLYPH_SIZE):
-        for x in range(GLYPH_SIZE):
-            v = src[x, y]
-            if v >= 200:
-                grid[y][x] = 0
-            elif v >= 140:
-                grid[y][x] = 1
-            elif v >= 85:
-                grid[y][x] = 2
-            elif v >= 45:
-                grid[y][x] = 3
+    if crisp:
+        for y in range(GLYPH_SIZE):
+            for x in range(GLYPH_SIZE):
+                if src[x, y] >= 120:
+                    grid[y][x] = 0
+    else:
+        for y in range(GLYPH_SIZE):
+            for x in range(GLYPH_SIZE):
+                v = src[x, y]
+                if v >= 200:
+                    grid[y][x] = 0
+                elif v >= 140:
+                    grid[y][x] = 1
+                elif v >= 85:
+                    grid[y][x] = 2
+                elif v >= 45:
+                    grid[y][x] = 3
 
     # 为前景像素添加 1px 4-邻域暗色描边（索引 6）
     out_grid = [row[:] for row in grid]

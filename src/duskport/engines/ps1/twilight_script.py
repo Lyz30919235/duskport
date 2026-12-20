@@ -57,9 +57,70 @@ TWILIGHT_CAP0_EXTRA_MAP: dict[int, str] = {
 TWILIGHT_CAP0_KANJI_BASE_SCRIPT_ID = 0x10C
 TWILIGHT_CAP0_KANJI_BASE_KFONT_SLOT = 0x10E
 
+# 由 6 个 CAP*.EXE 的 slot_table = (0, 3, 1, 5, 2, 7) 实证的完整章节与剧本块映射
+TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
+    "cap0": {
+        "kfont_slot": 0,
+        "cdb": "DAT/CAP0/K0LINK.CDB",
+        "scripts": ["DAT/CAP0/K0LINK.CDB/chunk_013.bin"],
+    },
+    "cap1": {
+        "kfont_slot": 3,
+        "cdb": "DAT/CAP1/K1LINK.CDB",
+        "scripts": [
+            "DAT/CAP1/K1LINK.CDB/chunk_018.bin",
+            "DAT/CAP1/K1LINK.CDB/chunk_020.bin",
+        ],
+    },
+    "cap2": {
+        "kfont_slot": 1,
+        "cdb": "DAT/CAP2/K2LINK.CDB",
+        "scripts": [
+            "DAT/CAP2/K2LINK.CDB/chunk_007.bin",
+            "DAT/CAP2/K2LINK.CDB/chunk_019.bin",
+        ],
+    },
+    "cap3": {
+        "kfont_slot": 5,
+        "cdb": "DAT/CAP3/K3LINK.CDB",
+        "scripts": [
+            "DAT/CAP3/K3LINK.CDB/chunk_000.bin",
+            "DAT/CAP3/K3LINK.CDB/chunk_001.bin",
+        ],
+    },
+    "cap4": {
+        "kfont_slot": 2,
+        "cdb": "DAT/CAP4/W4LINK.CDB",
+        "scripts": [
+            "DAT/CAP4/W4LINK.CDB/chunk_000.bin",
+            "DAT/CAP4/W4LINK.CDB/chunk_001.bin",
+        ],
+    },
+    "capx": {
+        "kfont_slot": 7,
+        "cdb": "DAT/CAPX/WXLINK.CDB",
+        "scripts": ["DAT/CAPX/WXLINK.CDB/chunk_000.bin"],
+    },
+}
 
-def script_id_to_char(word: int, kfont_tbl: dict[int, str] | None = None) -> str:
-    """将《黄昏症候群探索篇》序章剧本逻辑字形 ID 精确映射为 Unicode 字符。"""
+# 纯中文环境下安全保留的前 0x10E 基础槽位集合（其余纯日文假名槽位可在超限时置空以节省扇区）
+_KEEP_PREFIX_SLOTS = (
+    set(range(0, 4))          # 光标/翻页/确认图标/空格
+    | set(range(0x84, 0x96))  # 全角数字、字母与中文数字
+    | set(range(0xF0, 0x10E)) # 常用标点符号与系统末尾占位
+)
+
+
+def script_id_to_char(
+    word: int,
+    kfont_tbl: dict[int, str] | None = None,
+    use_cap0_kanji: bool = True,
+) -> str:
+    """将《黄昏症候群探索篇》剧本逻辑字形 ID 精确映射为 Unicode 字符。
+
+    - `< 0x10C`：6 个正式 KFONT 槽位前 0x10E 字模 270/270 完全一致，统一复用基础区；
+    - `>= 0x10C`：当 `use_cap0_kanji=True` 时优先使用精校序章表，否则直接查 `kfont_tbl[word + 2]`。
+    """
     if word in TWILIGHT_CAP0_EXTRA_MAP:
         return TWILIGHT_CAP0_EXTRA_MAP[word]
     if 1 <= word <= 46:
@@ -67,9 +128,10 @@ def script_id_to_char(word: int, kfont_tbl: dict[int, str] | None = None) -> str
     if 47 <= word <= 92:
         return TWILIGHT_CAP0_KATA[word - 47]
     if word >= TWILIGHT_CAP0_KANJI_BASE_SCRIPT_ID:
-        k_idx = word - TWILIGHT_CAP0_KANJI_BASE_SCRIPT_ID
-        if 0 <= k_idx < len(TWILIGHT_CAP0_KANJI):
-            return TWILIGHT_CAP0_KANJI[k_idx]
+        if use_cap0_kanji:
+            k_idx = word - TWILIGHT_CAP0_KANJI_BASE_SCRIPT_ID
+            if 0 <= k_idx < len(TWILIGHT_CAP0_KANJI):
+                return TWILIGHT_CAP0_KANJI[k_idx]
         if kfont_tbl is not None:
             return kfont_tbl.get(word + 2, f"<{word:03X}>")
     if kfont_tbl is not None:
@@ -83,6 +145,7 @@ def rebuild_kfont_chinese_compat(
     zh_font_path: Path,
     base_kfont_slot: int = TWILIGHT_CAP0_KANJI_BASE_KFONT_SLOT,
     font_size: int = 14,
+    crisp: bool = False,
 ) -> tuple[KFontBank, dict[str, int]]:
     """免改 EXE 原生中文 KFONT 重建器。
 
@@ -101,10 +164,77 @@ def rebuild_kfont_chinese_compat(
         if ch in char_to_script_id or ch == "\n":
             continue
         kfont_slot = len(glyphs)
-        glyphs.append(render_cjk_glyph_4bpp(ch, zh_font_path, font_size=font_size))
+        glyphs.append(render_cjk_glyph_4bpp(ch, zh_font_path, font_size=font_size, crisp=crisp))
         char_to_script_id[ch] = kfont_slot - 2
 
     return KFontBank(clut=orig_bank.clut, glyphs=glyphs), char_to_script_id
+
+
+def rebuild_kfont_chinese_safe(
+    orig_bank: KFontBank,
+    used_chars: list[str],
+    zh_font_path: Path,
+    max_sectors: int = 52,
+    base_kfont_slot: int = TWILIGHT_CAP0_KANJI_BASE_KFONT_SLOT,
+    font_size: int = 14,
+    pad_sector: int = 2048,
+) -> tuple[KFontBank, dict[str, int], dict[str, object]]:
+    """严格遵守 PS1 RAM 缓冲上限（默认 52 扇区 / 106,496 B）的中文 KFONT 安全重建器。
+
+    自动按三层策略尝试压缩至 `<= max_sectors` 扇区（不改变 `>= 0x10E` 索引偏移）：
+    1. `aa_full_prefix`：完整保留 270 个前缀字模 + 抗锯齿中文点阵；
+    2. `crisp_full_prefix`：完整保留 270 个前缀字模 + 3 色锐利点阵（大幅降低碎片灰阶）；
+    3. `crisp_trimmed_kana`：3 色锐利点阵 + 清空纯日文假名槽位（保留光标/空格/数字/标点）。
+    """
+    blank_glyph = b"\x44" * GLYPH_BYTES
+    attempts = [
+        ("aa_full_prefix", False, False),
+        ("crisp_full_prefix", True, False),
+        ("crisp_trimmed_kana", True, True),
+    ]
+    best_info: dict[str, object] = {}
+
+    for mode, crisp, trim_kana in attempts:
+        bank, char_to_id = rebuild_kfont_chinese_compat(
+            orig_bank,
+            used_chars,
+            zh_font_path,
+            base_kfont_slot=base_kfont_slot,
+            font_size=font_size,
+            crisp=crisp,
+        )
+        trimmed_count = 0
+        if trim_kana:
+            new_glyphs = list(bank.glyphs)
+            for idx in range(base_kfont_slot):
+                if idx not in _KEEP_PREFIX_SLOTS and new_glyphs[idx] != blank_glyph:
+                    new_glyphs[idx] = blank_glyph
+                    trimmed_count += 1
+            bank = KFontBank(clut=bank.clut, glyphs=new_glyphs)
+
+        blob = human_compress_all([bank.clut, *bank.glyphs], pad_sector=pad_sector)
+        sectors = len(blob) // pad_sector if pad_sector > 0 else (len(blob) + 2047) // 2048
+        info: dict[str, object] = {
+            "mode": mode,
+            "crisp": crisp,
+            "trim_kana": trim_kana,
+            "trimmed_prefix_slots": trimmed_count,
+            "glyph_count": len(bank.glyphs),
+            "unique_cjk_chars": len(char_to_id) - 1,
+            "compressed_bytes": len(blob),
+            "sectors": sectors,
+            "max_sectors": max_sectors,
+            "fits": sectors <= max_sectors,
+        }
+        best_info = info
+        if sectors <= max_sectors:
+            return bank, char_to_id, info
+
+    raise RuntimeError(
+        f"中文字库超出 PS1 RAM 安全上限：{best_info['sectors']} > {max_sectors} 扇区 "
+        f"（{best_info['compressed_bytes']} B，含 {best_info['unique_cjk_chars']} 个独立字符），"
+        "请收敛该章低频罕见汉字后重试。"
+    )
 
 
 def _decode_words(seg: bytes) -> list[int]:
@@ -212,6 +342,7 @@ def _words_to_text(
     tbl: dict[int, str],
     glyph_count: int,
     use_twilight_map: bool = False,
+    use_cap0_kanji: bool = True,
 ) -> str:
     parts: list[str] = []
     for w in words:
@@ -221,7 +352,7 @@ def _words_to_text(
             parts.append(f"[ctrl:{w:04X}]")
         elif 0 <= w < glyph_count:
             if use_twilight_map:
-                parts.append(script_id_to_char(w, tbl))
+                parts.append(script_id_to_char(w, tbl, use_cap0_kanji=use_cap0_kanji))
             else:
                 parts.append(tbl.get(w, f"<{w:03X}>"))
         else:
@@ -263,6 +394,7 @@ def extract_twilight_ir(
     glyph_count: int,
     rel_label: str = "cap0",
     use_twilight_map: bool = False,
+    use_cap0_kanji: bool = True,
 ) -> list[DuskIRLine]:
     """将《黄昏症候群》剧本块抽取为统一 DuskIR 列表（保留 [nl] 与 [ctrl:XXXX] 锚点）。"""
     parsed = parse_twilight_chunk(chunk_path, glyph_count=glyph_count)
@@ -276,7 +408,13 @@ def extract_twilight_ir(
             if tok["type"] != "text":
                 continue
             words = list(tok["words"])
-            text = _words_to_text(words, tbl, glyph_count, use_twilight_map=use_twilight_map)
+            text = _words_to_text(
+                words,
+                tbl,
+                glyph_count,
+                use_twilight_map=use_twilight_map,
+                use_cap0_kanji=use_cap0_kanji,
+            )
             speaker = str(tok.get("speaker") or "")
             seq += 1
             lines.append(

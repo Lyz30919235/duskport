@@ -14,7 +14,7 @@
   .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
   .\.venv\Scripts\pytest.exe -v
   ```
-- 已验证结果（`2026-12-20`）：依赖安装成功，测试 **`23 passed in 1.58s`**。
+- 已验证结果（`2026-12-20`）：依赖安装成功，测试 **`32 passed`**。
 
 ### 2. 环境诊断与资产库查看
 - 执行命令：
@@ -53,15 +53,15 @@
   .\.venv\Scripts\duskport.exe qa "<game_id>"
   ```
 
-### 6. 《探索篇》序章无损中文镜像重建（`duskport ps1-rebuild-iso`）
-- 状态：**已在本机执行并通过字节/结构校验**（`2026-12-20`）；**尚未在 PS1 模拟器中完成启动与人眼字效验收**。
-- 前置条件：已安装开源 `mkpsxiso v2.30`（含 `dumpsxiso` 与 `mkpsxiso`），本地存在原版镜像及补丁目录 `dist/黄昏症候群探索篇_cap0_zh/`。
-- 命令：
+### 6. 《探索篇》全盘与序章无损中文镜像重建（`duskport ps1-rebuild-iso`）
+- 状态：**已在本机执行并通过最终 `.bin` 端到端解包校验**（`2026-12-20`）；**尚未在 PS1 模拟器中完成启动与人眼字效验收**。
+- 前置条件：已安装开源 `mkpsxiso v2.30`（含 `dumpsxiso` 与 `mkpsxiso`），本地存在原版镜像及补丁目录 `dist/黄昏症候群探索篇_full_zh/`（全盘 7 个 `.CDB`）或 `dist/黄昏症候群探索篇_cap0_zh/`（序章修复版）。
+- 命令（全盘 6 章版）：
   ```powershell
-  .\.venv\Scripts\duskport.exe ps1-rebuild-iso "黄昏症候群探索篇_ebc99779" --overlay "dist\黄昏症候群探索篇_cap0_zh" --out-dir "dist\黄昏症候群探索篇_cap0_zh" --name "黄昏症候群 探索篇 (ZH-CAP0)"
+  .\.venv\Scripts\duskport.exe ps1-rebuild-iso "黄昏症候群探索篇_ebc99779" --overlay "dist\黄昏症候群探索篇_full_zh" --out-dir "dist\黄昏症候群探索篇_full_zh" --name "黄昏症候群 探索篇 (ZH-FULL)" --reuse-dump
   ```
-- 已验证结果（`2026-12-20`）：生成 `dist/黄昏症候群探索篇_cap0_zh/黄昏症候群 探索篇 (ZH-CAP0).bin`（`636,519,408 B`）与规范化 `.cue`；保留 `<license>` 与全部 50 个 `mixed` 音视频文件（`data: 51, mixed: 50`），总文件数 `101`，`BOOT=SLPS_001.02`；镜像内 `KFONT.CDB`（41 扇区/855 块含 854 字模）与 `K0LINK.CDB`（9 扇区/142 块）SHA-256 与补丁文件完全一致。
-- 待完成验收：在 DuckStation / RetroArch 等 PS1 模拟器加载 `.cue` 启动至序章，人工确认中文字形、描边、断行及对话推进正常。
+- 已验证结果（`2026-12-20`）：生成 `dist/黄昏症候群探索篇_full_zh/黄昏症候群 探索篇 (ZH-FULL).bin`（`636,540,576 B`）与规范化 `.cue`；保留 `<license>` 与全部 50 个 `mixed` 音视频文件（`data: 51, mixed: 50`），总文件数 `101`，`BOOT=SLPS_001.02`；直接从最终 `.bin` 解包校验全部 7 个 `.CDB`（`KFONT.CDB` + 6 个章节 `LINK.CDB`）SHA-256 100% 一致，6 个 `KFONT` 槽位均 `<= 52` 扇区（`40/49/52/45/48/33`，零 `>=0xE0` 坏指令），10 个剧本块 **4,692/4,692 行**往返解码逐字一致；同步刷新修复版 `黄昏症候群 探索篇 (ZH-CAP0).bin/.cue`。
+- 待完成验收：在 DuckStation / RetroArch 等 PS1 模拟器加载 `.cue` 启动并抽检全部 6 章，人工确认中文字形、描边、断行及对话推进正常。
 
 ### 7. Android 环境引导与运行时 `.so` 底座编译
 - 状态：**未执行**（本机暂缺 Android SDK/NDK、`CMake`、`Ninja` 与 `Gradle`）。

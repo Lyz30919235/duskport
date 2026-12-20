@@ -14,11 +14,74 @@ from duskport.engines.ps1 import (
     human_decompress,
     human_decompress_all,
     load_kfont_chunk,
+    rebuild_kfont_chinese_safe,
     rebuild_kfont_for_chinese,
     rebuild_twilight_chunk,
     render_cjk_glyph_4bpp,
     save_kfont_chunk,
+    script_id_to_char,
 )
+
+
+def _iter_human_opcodes(comp: bytes) -> list[int]:
+    ops: list[int] = []
+    i = 0
+    n = len(comp)
+    while i < n:
+        c = comp[i]
+        ops.append(c)
+        i += 1
+        if c == 0xFF:
+            break
+        if c < 0x80:
+            i += c + 1
+        elif c < 0xC0:
+            i += 1
+        elif c < 0xE0:
+            i += 2
+        elif c < 0xF0:
+            i += 2
+    return ops
+
+
+def test_human_lz_delta_opcode_and_no_invalid_lz() -> None:
+    # 构造 0xE0..0xEF Delta 步进填充：cnt=(0xE3-0xE0)+4=7, step=2, val=10
+    stream = bytes([0xE3, 2, 10, 0xFF])
+    dec, consumed = human_decompress(stream)
+    assert consumed == 4
+    assert dec == bytes([10, 12, 14, 16, 18, 20, 22])
+
+    # 压缩 100 字节重复周期数据，断言绝不生成 >= 0xE0（除 0xFF 结尾）指令
+    raw = (b"\x01\x02\x03\x04\x05" * 20)
+    comp = human_compress(raw)
+    ops = _iter_human_opcodes(comp)
+    assert ops[-1] == 0xFF
+    assert all(op < 0xE0 for op in ops[:-1])
+    assert human_decompress(comp)[0] == raw
+
+
+def test_cross_chapter_script_id_and_safe_kfont_rebuild() -> None:
+    tbl = {0x10E: "奥", 0x10F: "野"}
+    # use_cap0_kanji=False 时不得误用序章汉字表
+    assert script_id_to_char(0x10C, kfont_tbl=tbl, use_cap0_kanji=False) == "奥"
+    assert script_id_to_char(0x10D, kfont_tbl=tbl, use_cap0_kanji=False) == "野"
+    assert script_id_to_char(0x01, kfont_tbl=tbl, use_cap0_kanji=False) == "あ"
+
+    zh_font = Path(r"C:\Windows\Fonts\msyh.ttc")
+    if not zh_font.is_file():
+        zh_font = Path(r"C:\Windows\Fonts\simsun.ttc")
+    orig_clut = b"\xFF\x7F" + (b"\x00\x00" * 255)
+    orig_bank = KFontBank(clut=orig_clut, glyphs=[b"\x44" * 128 for _ in range(0x10E)])
+    bank, c2i, info = rebuild_kfont_chinese_safe(
+        orig_bank,
+        ["黄", "昏", "症", "候", "群", "探", "索", "篇"],
+        zh_font,
+        max_sectors=52,
+    )
+    assert info["fits"] is True
+    assert info["sectors"] <= 52
+    assert c2i["黄"] == 0x10C
+    assert len(bank.glyphs) == 0x10E + 8
 
 
 def test_human_lz_roundtrip_mixed_and_multiseg() -> None:

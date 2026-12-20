@@ -1,0 +1,32 @@
+# DuskPort 术语表与角色人设卡模板
+# 复制为 workspace/games/<game_id>/glossary.yaml 后按作品修改
+
+style_notes:
+  - "保持早期日系视觉小说细腻流畅的叙事节奏，避免现代网络流行梗。"
+  - "称谓（学长/学姐/老师/君/酱）结合人物关系自然处理并保持全篇一致。"
+
+characters:
+  - src: "葵"
+    dst: "葵"
+    gender: "female"
+    first_person: "私（稳重自然的第一人称‘我’）"
+    speech_style: "略带傲娇但关心同伴，语尾干脆利落，少用柔弱语气词。"
+    aliases: ["あおい", "葵ちゃん"]
+
+  - src: "蓮"
+    dst: "莲"
+    gender: "male"
+    first_person: "俺（直爽的‘我’）"
+    speech_style: "普通高中生口吻，内心吐槽简短直接。"
+    aliases: ["れん", "蓮くん"]
+
+terms:
+  - src: "桜ヶ丘学園"
+    dst: "樱丘学园"
+    note: "主要舞台学校名称，全篇统一"
+  - src: "セーブ"
+    dst: "存档"
+    note: "系统菜单固定用词"
+  - src: "ロード"
+    dst: "读档"
+    note: "系统菜单固定用词"

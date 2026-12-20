@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">DuskPort</string>
+    <string name="pick_datapack_hint">请选择分离数据包目录（含 manifest.sha256.json）</string>
+    <string name="pick_datapack_btn">选择数据包目录</string>
+</resources>

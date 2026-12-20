@@ -1,0 +1,24 @@
+[paths]
+workspace_dir = "workspace"
+dist_dir = "dist"
+prompts_dir = "configs/prompts"
+android_shell_dir = "android-shell"
+
+[assets]
+default_font = "NotoSansCJKsc-Regular.otf"
+font_search_dirs = ["assets/fonts", "C:/Windows/Fonts"]
+
+[translate]
+chunk_size = 20
+context_window = 5
+max_line_width = 28
+qa_max_retries = 2
+request_timeout_sec = 90.0
+max_rpm = 60
+
+[android]
+standalone_max_mb = 1536
+default_abi = "arm64-v8a"
+min_sdk = 24
+target_sdk = 34
+package_prefix = "com.duskport.game"

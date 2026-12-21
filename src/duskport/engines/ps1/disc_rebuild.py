@@ -138,8 +138,14 @@ def _extract_cue_bin_name(cue_path: Path) -> str:
     return ""
 
 
+def _normalize_iso_rel_key(rel_path: str) -> str:
+    """归一化 ISO9660 相对路径用于匹配（忽略 dumpsxiso 给无扩展名文件附加的末尾 `.`）。"""
+    parts = [p.rstrip(".") for p in rel_path.replace("\\", "/").strip("/").split("/") if p]
+    return "/".join(parts).lower()
+
+
 def _collect_xml_file_nodes(dir_tree: ET.Element) -> tuple[dict[str, tuple[str, ET.Element]], dict[str, int]]:
-    """递归遍历 `<directory_tree>`，建立小写光盘路径到 `<file>` 元素的映射。"""
+    """递归遍历 `<directory_tree>`，建立归一化小写光盘路径到 `<file>` 元素的映射。"""
     mapping: dict[str, tuple[str, ET.Element]] = {}
     type_counts: dict[str, int] = {}
 
@@ -153,7 +159,7 @@ def _collect_xml_file_nodes(dir_tree: ET.Element) -> tuple[dict[str, tuple[str, 
             elif tag == "file":
                 fname = str(child.attrib.get("name", "")).strip("/\\")
                 rel = f"{prefix}/{fname}" if prefix else fname
-                key = rel.lower()
+                key = _normalize_iso_rel_key(rel)
                 ftype = str(child.attrib.get("type", "data")).lower()
                 type_counts[ftype] = type_counts.get(ftype, 0) + 1
                 mapping[key] = (rel, child)
@@ -220,7 +226,7 @@ def patch_dumpsxiso_xml(
     missing: list[str] = []
     patched_records: list[dict[str, Any]] = []
     for rel_posix, patch_path in overlay_files:
-        key = rel_posix.lower()
+        key = _normalize_iso_rel_key(rel_posix)
         if key not in xml_map:
             missing.append(rel_posix)
             continue
@@ -296,11 +302,11 @@ def verify_rebuilt_disc(
             f"重建镜像文件数量不一致：实际 {len(file_entries)}，预期 {expected_file_count}"
         )
 
-    entry_map = {e.path.lower(): e for e in file_entries}
+    entry_map = {_normalize_iso_rel_key(e.path): e for e in file_entries}
     verified_patches: list[dict[str, Any]] = []
     for rec in patched_records:
         disc_path = str(rec["disc_path"])
-        key = disc_path.lower()
+        key = _normalize_iso_rel_key(disc_path)
         if key not in entry_map:
             raise PS1DiscRebuildError(f"重建镜像中缺少已覆写文件：{disc_path}")
         entry = entry_map[key]
@@ -454,7 +460,7 @@ def rebuild_ps1_disc(
         for rel_posix, patch_path in _collect_overlay_files(overlay_dir):
             dst = overlay_stage_dir / Path(rel_posix)
             _link_or_copy(patch_path, dst)
-            source_mapper[rel_posix.lower()] = dst
+            source_mapper[_normalize_iso_rel_key(rel_posix)] = dst
 
     tmp_bin_name = "rebuilt.bin" if need_ascii_stage else out_bin.name
     tmp_cue_name = "rebuilt.cue" if need_ascii_stage else out_cue.name

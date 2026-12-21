@@ -133,6 +133,41 @@ def test_patch_dumpsxiso_xml_rejects_unmatched_overlay_file(tmp_path: Path) -> N
         patch_dumpsxiso_xml(base_xml, out_xml, overlay)
 
 
+def test_patch_dumpsxiso_xml_matches_trailing_dot_no_ext_files(tmp_path: Path) -> None:
+    base_xml = tmp_path / "disc_layout.xml"
+    out_xml = tmp_path / "rebuild.xml"
+    base_xml.write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<iso_project image_name="orig.bin" cue_sheet="orig.cue">
+  <track type="data">
+    <license file="license_data.dat" />
+    <directory_tree source="dump_files">
+      <file name="SYSTEM.CNF" type="data" />
+      <file name="SLPS_028.50" type="data" />
+      <file name="SYNDROME." type="data" />
+      <file name="LADY." type="mixed" />
+    </directory_tree>
+  </track>
+</iso_project>
+""",
+        encoding="utf-8",
+    )
+    overlay = tmp_path / "overlay"
+    overlay.mkdir()
+    syn_patch = overlay / "SYNDROME"
+    syn_patch.write_bytes(b"PATCHED_SYNDROME")
+
+    records = patch_dumpsxiso_xml(base_xml, out_xml, overlay)
+    assert len(records) == 1
+    assert records[0]["disc_path"] == "SYNDROME."
+
+    root = ET.parse(out_xml).getroot()
+    syn_node = root.find(".//file[@name='SYNDROME.']")
+    lady_node = root.find(".//file[@name='LADY.']")
+    assert syn_node is not None and syn_node.attrib["source"] == str(syn_patch)
+    assert lady_node is not None and lady_node.attrib["type"] == "mixed"
+
+
 def test_normalize_cue_file(tmp_path: Path) -> None:
     cue = tmp_path / "game.cue"
     cue.write_text(

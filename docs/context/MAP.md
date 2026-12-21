@@ -17,14 +17,14 @@
 | `src/duskport/engines/base.py` / `detector.py` | `EngineAdapter` 与 `TranspileAdapter` 抽象基类、引擎指纹评分与注册表 |
 | `src/duskport/engines/kirikiri/` | 纯 Python `XP3` 读写、KAG `.ks` 解析回写与 `Config.tjs` 字体注入 |
 | `src/duskport/engines/nscripter/` | 纯 Python `nscript.dat` (XOR `0x84`)、`NSA` 读写与 `0.txt` UTF-8 转换 |
-| `src/duskport/engines/ps1/` | 纯 Python ISO9660/Mode2、`.CDB`、`TIM` 扫描、Human LZ/RLE 完整指令集（含 Delta 步进与 35B LZ 上限）、`KFONT` 16×16 4bpp（兼容 `352 B`/`512 B` CLUT、14px `drop_shadow` 3 色渲染与 4 层安全压缩）、`exe_font_table.py`（PS-X EXE 静态 `FontEntry` 指针表定位与尾嵌补丁）、《黄昏症候群》探索篇/究明篇映射与基于 `dumpsxiso`+`mkpsxiso` 的无损重建校验（`disc_rebuild.py`） |
+| `src/duskport/engines/ps1/` | 纯 Python ISO9660/Mode2、`.CDB`、`TIM` 扫描、Human LZ/RLE 完整指令集（含 Delta 步进与 35B LZ 上限）、`KFONT` 16×16 4bpp（兼容 `352 B`/`512 B` CLUT、14px `drop_shadow` 3 色渲染与 4 层安全压缩）、`exe_font_table.py`（PS-X EXE 静态 `FontEntry` 指针表定位与尾嵌补丁）、《黄昏症候群》探索篇/究明篇映射与 `disc_rebuild.py` 无损重建链；以及解耦的 Spike《再会篇》模块：`spike_hlz.py`（4KB LZSS）、`saikai_container.py`（三大容器自适应解封与 `PACK_TIM`）、`saikai_font.py`（2048B 保留头 + 16×16 4bpp 灰度字库）、`saikai_script.py`（14 组 / 8,243 条剧本） |
 | `src/duskport/assets/` | 编码探测与 CJK 折行、开源中文字体查找/部署、UI 图片扫描与覆盖 |
 | `src/duskport/translate/` | 控制符占位保护、动态术语人设注入、提示词组装、Gemini/OpenAI/Ollama/Mock 客户端、QA 质检、断点续翻与审校 CSV/JSON |
 | `src/duskport/android/` | 双模式体积路由打包（`standalone`/`external`）、Gradle 属性驱动与底座 `.so` 检查 |
 | `android-shell/` | 自研 Android Gradle + Kotlin 封装模板工程（`kirikiri`/`nscripter`/`ps1` × `standalone`/`external`）与引导/编译脚本 |
 | `.github/workflows/build-android-runtimes.yml` | GitHub Actions 手动触发交叉编译 Android `.so` 底座工作流 |
 | `.agents/skills/ps1-twilight-localization/` | PS1《黄昏症候群》系列逆向、安全字库重建、并发精翻与无损重打包工作流 Skill |
-| `tests/` | 自动化单元测试与合成样本端到端测试（10 个测试文件，共 37 项；含 `tests/test_ps1_rebuild.py` 与 `tests/test_ps1_kyumei.py`） |
+| `tests/` | 自动化单元测试与合成样本端到端测试（11 个测试文件，共 45 项；含 `tests/test_ps1_rebuild.py`、`tests/test_ps1_kyumei.py` 与 `tests/test_ps1_saikai.py`） |
 | `docs/context/` | 专题上下文文档（含 [PS1_TRILOGY_ANALYSIS.md](PS1_TRILOGY_ANALYSIS.md)）与 `history/` 历史索引 |
 
 ## 二、核心依赖与版本

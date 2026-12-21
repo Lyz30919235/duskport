@@ -18,6 +18,7 @@ from .iso9660 import (
     generate_mkpsxiso_xml,
     patch_file_in_place,
 )
+from .saikai_script import extract_all_saikai_ir
 from .text_probe import analyze_ps1_unpacked, apply_sjis_inplace, extract_sjis_entries
 
 DISC_SUFFIXES = (".bin", ".iso", ".img")
@@ -52,9 +53,12 @@ class PS1Adapter(EngineAdapter):
             if cnf_text:
                 score += 0.30
                 evidence.append(f"存在 PS1 SYSTEM.CNF（启动编号：{boot_id or '未知'}）")
-            cdb_count = sum(1 for e in disc.parse_entries() if not e.is_dir and e.path.upper().endswith(".CDB"))
+            file_names = {e.path.upper() for e in disc.parse_entries() if not e.is_dir}
+            cdb_count = sum(1 for n in file_names if n.endswith(".CDB"))
             if cdb_count:
                 evidence.append(f"检测到 .CDB 归档 {cdb_count} 个")
+            if {"TWILIGHT", "SYNDROME", "SAIKAI"}.issubset(file_names):
+                evidence.append("检测到 Spike 变体容器（TWILIGHT/SYNDROME/SAIKAI）")
         except Exception as exc:
             evidence.append(f"读取光盘元数据告警：{exc}")
         return min(score, 0.98), evidence
@@ -109,6 +113,15 @@ class PS1Adapter(EngineAdapter):
 
     def extract_ir(self, unpacked_dir: Path) -> list[DuskIRLine]:
         iso_dir = unpacked_dir / "iso"
+        slps_saikai = iso_dir / "SLPS_028.50"
+        syndrome_file = iso_dir / "SYNDROME"
+        if slps_saikai.is_file() and syndrome_file.is_file():
+            # 自动路由 Spike《黄昏症候群 再会篇》14 组 / 8,243 条剧本（跳过 BIOS 记忆卡受限串）
+            lines, _summary = extract_all_saikai_ir(
+                slps_saikai.read_bytes(),
+                syndrome_file.read_bytes(),
+            )
+            return lines
         lines: list[DuskIRLine] = []
         for fp in sorted(p for p in iso_dir.rglob("*") if p.is_file() and p.name != "disc_layout.json"):
             data = fp.read_bytes()

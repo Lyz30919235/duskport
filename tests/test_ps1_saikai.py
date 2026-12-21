@@ -43,6 +43,14 @@ from duskport.engines.ps1.spike_hlz import (
     hlz_decompress,
     is_spike_hlz,
 )
+from duskport.engines.ps1.tim import (
+    parse_tim,
+    ps1_bgr555_to_rgba,
+    replace_tim_pixels_from_pil,
+    rgba_to_ps1_bgr555,
+    serialize_tim,
+    tim_to_pil,
+)
 from duskport.models import DuskIRLine
 
 
@@ -289,3 +297,87 @@ def test_ps1_adapter_spike_extract_ir_route(tmp_path: Path) -> None:
     assert len(ir) == 1
     assert ir[0].speaker == "ア"
     assert ir[0].src == "[ctrl:F100]ア：[nl]"
+
+
+def test_tim_parse_serialize_and_pil_roundtrip() -> None:
+    from PIL import Image
+
+    # 1. 4bpp + CLUT：验证低 4 位左像素、高 4 位右像素与透明/纯黑区分
+    clut_vals = [0x0000, 0x8000, 0x001F, 0x03E0] + [0x7FFF] * 12
+    clut_data = struct.pack("<16H", *clut_vals)
+    clut = struct.pack("<IHHHH", 12 + len(clut_data), 0, 480, 16, 1) + clut_data
+    # 4x2 像素：vram_w=1 (2 bytes/row)
+    # row0: [0(trans), 1(opaque black)], [2(red), 3(green)]
+    # row1: [3(green), 2(red)], [1(opaque black), 0(trans)]
+    img_data = bytes([0x10, 0x32, 0x23, 0x01])
+    img_blk = struct.pack("<IHHHH", 12 + len(img_data), 320, 0, 1, 2) + img_data
+    raw_4bpp = struct.pack("<II", 0x10, 0x08) + clut + img_blk
+
+    parsed4 = parse_tim(raw_4bpp)
+    assert (parsed4.width_px, parsed4.height, parsed4.bpp) == (4, 2, 4)
+    assert serialize_tim(parsed4) == raw_4bpp
+    pil4 = tim_to_pil(parsed4)
+    assert pil4.getpixel((0, 0)) == (0, 0, 0, 0)
+    assert pil4.getpixel((1, 0)) == (0, 0, 0, 255)
+    assert pil4.getpixel((2, 0)) == (255, 0, 0, 255)
+    assert pil4.getpixel((3, 0)) == (0, 255, 0, 255)
+    rebuilt4 = replace_tim_pixels_from_pil(parsed4, pil4, preserve_clut=True)
+    assert serialize_tim(rebuilt4) == raw_4bpp
+
+    # 2. 8bpp + CLUT 无损往返
+    clut8_vals = [0x0000, 0x8000, 0x7C00, 0x03FF] + [((i * 123) & 0x7FFF) | 0x8000 for i in range(4, 256)]
+    clut8_data = struct.pack("<256H", *clut8_vals)
+    clut8 = struct.pack("<IHHHH", 12 + len(clut8_data), 0, 481, 256, 1) + clut8_data
+    img8_data = bytes([0, 1, 2, 3, 3, 2, 1, 0])
+    img8_blk = struct.pack("<IHHHH", 12 + len(img8_data), 320, 0, 2, 2) + img8_data
+    raw_8bpp = struct.pack("<II", 0x10, 0x09) + clut8 + img8_blk
+    parsed8 = parse_tim(raw_8bpp)
+    assert (parsed8.width_px, parsed8.height, parsed8.bpp) == (4, 2, 8)
+    assert serialize_tim(parsed8) == raw_8bpp
+    rebuilt8 = replace_tim_pixels_from_pil(parsed8, tim_to_pil(parsed8), preserve_clut=True)
+    assert serialize_tim(rebuilt8) == raw_8bpp
+
+    # 3. 16bpp 无 CLUT：纯黑 (0,0,0,255) -> 0x8000，透明 (0,0,0,0) -> 0x0000
+    assert rgba_to_ps1_bgr555(0, 0, 0, 255) == 0x8000
+    assert rgba_to_ps1_bgr555(0, 0, 0, 0) == 0x0000
+    assert ps1_bgr555_to_rgba(0x8000) == (0, 0, 0, 255)
+    assert ps1_bgr555_to_rgba(0x0000) == (0, 0, 0, 0)
+
+    img16_data = struct.pack("<4H", 0x0000, 0x8000, 0x001F, 0x7C00)
+    raw_16bpp = struct.pack("<II", 0x10, 0x02) + struct.pack("<IHHHH", 12 + len(img16_data), 320, 0, 2, 2) + img16_data
+    parsed16 = parse_tim(raw_16bpp)
+    assert serialize_tim(parsed16) == raw_16bpp
+    pil16 = tim_to_pil(parsed16)
+    rebuilt16 = replace_tim_pixels_from_pil(parsed16, pil16)
+    assert serialize_tim(rebuilt16) == raw_16bpp
+
+    # 4. preserve_clut=False 重新量化不破坏尺寸与透明槽位
+    custom = Image.new("RGBA", (4, 2), (0, 0, 0, 0))
+    custom.putpixel((1, 0), (20, 100, 220, 255))
+    custom.putpixel((2, 1), (240, 200, 40, 255))
+    q_tim = replace_tim_pixels_from_pil(parsed4, custom, preserve_clut=False)
+    assert struct.unpack_from("<H", q_tim.clut_raw, 0)[0] == 0x0000
+    q_pil = tim_to_pil(q_tim)
+    assert q_pil.getpixel((0, 0))[3] == 0
+    assert q_pil.getpixel((1, 0))[3] == 255
+
+
+def test_tim_parse_bnum_mismatch_tolerance() -> None:
+    """兼容如 TWILIGHT 1077[18]/[19] 般 img_bnum 字段偏小但像素体完整的 TIM。"""
+    clut_data = struct.pack("<16H", *([0x0000] + [0x7FFF] * 15))
+    clut = struct.pack("<IHHHH", 12 + len(clut_data), 0, 481, 16, 1) + clut_data
+    vram_w, height = 4, 8
+    img_data = bytes((i * 17) & 0xFF for i in range(vram_w * height * 2))
+    expected_bnum = 12 + len(img_data)
+    # 故意将 img_bnum 写入偏小值（模拟原盘 14167 < 14316）
+    bad_bnum = expected_bnum - 15
+    img_blk = struct.pack("<IHHHH", bad_bnum, 640, 0, vram_w, height) + img_data
+    raw = struct.pack("<II", 0x10, 0x08) + clut + img_blk
+
+    parsed = parse_tim(raw)
+    assert parsed.img_bnum == bad_bnum
+    assert parsed.width_px == vram_w * 4
+    assert parsed.height == height
+    assert serialize_tim(parsed) == raw
+    pil = tim_to_pil(parsed)
+    assert pil.size == (vram_w * 4, height)

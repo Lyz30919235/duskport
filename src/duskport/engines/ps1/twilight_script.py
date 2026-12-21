@@ -103,6 +103,77 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
     },
 }
 
+# 《黄昏症候群究明篇》7 章实证映射（slot_table = (2,3,0,5,6,4,7,0)，基于 CAP5..CAPH.EXE 反汇编）
+TWILIGHT_KYUMEI_CHAPTERS: dict[str, dict[str, object]] = {
+    "cap5": {
+        "exe": "CAP5.EXE",
+        "kfont_slot": 2,
+        "max_sectors": 52,
+        "cdb": "DAT/CAP5/W5LINK.CDB",
+        "scripts": [
+            "DAT/CAP5/W5LINK.CDB/chunk_000.bin",
+            "DAT/CAP5/W5LINK.CDB/chunk_001.bin",
+        ],
+    },
+    "cap6": {
+        "exe": "CAP6.EXE",
+        "kfont_slot": 3,
+        "max_sectors": 52,
+        "cdb": "DAT/CAP6/W6LINK.CDB",
+        "scripts": [
+            "DAT/CAP6/W6LINK.CDB/chunk_000.bin",
+            "DAT/CAP6/W6LINK.CDB/chunk_001.bin",
+        ],
+    },
+    "cap7": {
+        "exe": "CAP7.EXE",
+        "kfont_slot": 0,
+        "max_sectors": 53,
+        "cdb": "DAT/CAP7/H7LINK.CDB",
+        "scripts": [
+            "DAT/CAP7/H7LINK.CDB/chunk_001.bin",
+            "DAT/CAP7/YHLINK.CDB/chunk_001.bin",
+        ],
+    },
+    "cap8": {
+        "exe": "CAP8.EXE",
+        "kfont_slot": 5,
+        "max_sectors": 52,
+        "cdb": "DAT/CAP8/K8LINK.CDB",
+        "scripts": [
+            "DAT/CAP8/K8LINK.CDB/chunk_008.bin",
+            "DAT/CAP8/K8LINK.CDB/chunk_009.bin",
+        ],
+    },
+    "cap9": {
+        "exe": "CAP9.EXE",
+        "kfont_slot": 6,
+        "max_sectors": 52,
+        "cdb": "DAT/CAP9/K9LINK.CDB",
+        "scripts": [
+            "DAT/CAP9/K9LINK.CDB/chunk_008.bin",
+            "DAT/CAP9/K9LINK.CDB/chunk_009.bin",
+        ],
+    },
+    "capa": {
+        "exe": "CAPA.EXE",
+        "kfont_slot": 4,
+        "max_sectors": 53,
+        "cdb": "DAT/CAPA/KALINK.CDB",
+        "scripts": [
+            "DAT/CAPA/KALINK.CDB/chunk_008.bin",
+            "DAT/CAPA/KALINK.CDB/chunk_009.bin",
+        ],
+    },
+    "caph": {
+        "exe": "CAPH.EXE",
+        "kfont_slot": 7,
+        "max_sectors": 53,
+        "cdb": "DAT/CAPH/YHLINK.CDB",
+        "scripts": ["DAT/CAPH/YHLINK.CDB/chunk_001.bin"],
+    },
+}
+
 # 纯中文环境下安全保留的前 0x10E 基础槽位集合（其余纯日文假名槽位可在超限时置空以节省扇区）
 _KEEP_PREFIX_SLOTS = (
     set(range(0, 4))          # 光标/翻页/确认图标/空格

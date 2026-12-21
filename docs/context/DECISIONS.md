@@ -13,8 +13,9 @@
 | D-005 | 已确认 | Android 双模式自动打包（阈值默认 1.5 GB） | 2026-12-20 |
 | D-006 | 已确认 | 汉化深度范围（剧本 + 系统菜单 + 开源中文字体 + UI 人工替换位） | 2026-12-20 |
 | D-007 | 已确认 | 针对真实样本新增 PS1 汉化与安卓封装体系 | 2026-12-20 |
-| D-008 | 已确认 | 《探索篇》采用免改 EXE 的 `KFONT` 槽位扩展与 `script_id = kfont_id - 2` 方案 | 2026-12-20 |
+| D-008 | 部分修订 | 《探索篇》采用 `KFONT` 槽位扩展方案（后续发现静态 `FontEntry` 表待回迁，见 D-010/R-009） | 2026-12-21 |
 | D-009 | 已确认 | 每次改动提交 Git 并推送至 GitHub 公共仓库（排除版权资源与秘密） | 2026-12-20 |
+| D-010 | 已确认 | 《究明篇》采用 `exe_font_table` 静态指针表同步 + 4 层安全字库压缩（含 14px 黑影点阵） | 2026-12-21 |
 
 ## 决策明细
 
@@ -63,7 +64,12 @@
 - **理由**：留存可审计、可回滚的公开工具链版本历史，同时守住版权与秘密安全底线。
 - **影响范围**：`.gitignore`、`AGENTS.md`、`docs/context/RUNBOOK.md`。
 
+### D-010：《究明篇》静态 `FontEntry` 指针表同步 + 4 层安全字库压缩
+- **内容**：经 MIPS 反汇编与 798/798 字节实证，《究明篇》7 个章节 EXE（`CAP5`~`CAP9`/`CAPA`/`CAPH`）直接查 `.data` 段静态 `FontEntry[N]` 表（8 B/项：`ram_ptr, width`）渲染字形。因此采用 `exe_font_table.py` 将新中文字形自 `script_id >= 0xDC` 分配，在 `new_count > orig_entries` 时将新表 4 字节对齐尾嵌于 `KFONT` 压缩流末尾并仅修改全代码段 4 对紧邻 `lui+addiu` 指令；字库压缩内置 4 层自适应策略（`aa_full_prefix` → `crisp_full_prefix` → `crisp_dedup_kana` → `drop_shadow_dedup_kana`），严守各章实测 RAM 安全上限（52/53 扇区）与 `0` 坏指令；`PROG.EXE` 内 PS1 记忆卡 BIOS Shift-JIS 标题保持原样不盲改。
+- **理由**：实证表明不更新 `FontEntry` 表无法在重压后正确定位中文字形；尾嵌表 + 14px 黑影点阵方案实现零删字、零降字号、零崩溃隐患的全盘 6,764 行构建。
+- **影响范围**：`src/duskport/engines/ps1/exe_font_table.py`、`kfont.py`、`twilight_script.py`、`docs/context/PS1_TRILOGY_ANALYSIS.md`。
+
 ## 开放建议与待确认项（非已确认决定）
 
-- **《探索篇》全作汉化推进顺序**：建议先用 `mkpsxiso` 验证序章中文镜像实机效果，再批量处理其余 9 个剧本块。
-- **《究明篇》《再会篇》兼容性**：待解包验证后再决定是否共用 `twilight_script.py` 或派生变体适配器。
+- **《探索篇》静态 `FontEntry` 回迁**：待使用 `exe_font_table.py` 同步更新《探索篇》6 个 `CAP*.EXE` 指针表并重新审计镜像（见 [RISKS.md](RISKS.md) R-009）。
+- **《再会篇》独立容器适配**：已初步确认《再会篇》更换为 Spike 新架构（`TWILIGHT`/`SYNDROME`/`SAIKAI`/`LADY`），待后续独立逆向解包器与 `MSG_OFS_DATA`/`FONT_SJIS` 方案。

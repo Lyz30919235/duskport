@@ -36,10 +36,10 @@ class KFontBank:
 
 
 def load_kfont_chunk(chunk_path: Path) -> KFontBank:
-    """读取并解压单个 KFONT.CDB 子块（第 0 段 512B CLUT，其余每段 128B 16×16 4bpp 字形）。"""
+    """读取并解压单个 KFONT.CDB 子块（第 0 段为 32B 倍数 CLUT，如 352B/512B；其余每段 128B 16×16 4bpp 字形）。"""
     segs = human_decompress_all(chunk_path.read_bytes())
-    if not segs or len(segs[0]) != CLUT_BYTES:
-        raise ValueError(f"KFONT 子块缺少标准 512 字节 CLUT 头：{chunk_path.name}")
+    if not segs or len(segs[0]) < 32 or len(segs[0]) % 32 != 0:
+        raise ValueError(f"KFONT 子块缺少合法 CLUT 头（需为 32 字节倍数）：{chunk_path.name}")
     glyphs = [s for s in segs[1:] if len(s) == GLYPH_BYTES]
     return KFontBank(clut=segs[0], glyphs=glyphs)
 
@@ -429,6 +429,56 @@ def render_cjk_glyph_4bpp(
         for x_byte in range(8):
             lo = out_grid[y][x_byte * 2] & 0x0F
             hi = out_grid[y][x_byte * 2 + 1] & 0x0F
+            buf[y * 8 + x_byte] = lo | (hi << 4)
+    return bytes(buf)
+
+
+_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+
+
+def _get_cached_font(font_path: Path, font_size: int) -> ImageFont.FreeTypeFont:
+    key = (str(font_path), font_size)
+    font = _FONT_CACHE.get(key)
+    if font is None:
+        font = ImageFont.truetype(str(font_path), font_size)
+        _FONT_CACHE[key] = font
+    return font
+
+
+def render_cjk_glyph_4bpp_drop_shadow(
+    ch: str,
+    font_path: Path,
+    font_size: int = 14,
+) -> bytes:
+    """使用 1-bit 单色渲染生成高压缩比 3 色字模（白前景 0 + 右/下 1px 黑投影 6 + 透明背景 4）。
+
+    相较 4-邻域描边与灰阶抗锯齿，显著提升 Human LZ/RLE 压缩率，同时保留清晰 14px 汉字可读性与阴影层次。
+    """
+    font = _get_cached_font(font_path, font_size)
+    img = Image.new("1", (GLYPH_SIZE, GLYPH_SIZE), 0)
+    draw = ImageDraw.Draw(img)
+    bbox = draw.textbbox((0, 0), ch, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    ox = max(0, (15 - tw) // 2 - bbox[0])
+    oy = max(0, (15 - th) // 2 - bbox[1])
+    draw.text((ox, oy), ch, font=font, fill=1)
+    px = img.load()
+
+    grid = [[4] * GLYPH_SIZE for _ in range(GLYPH_SIZE)]
+    for y in range(GLYPH_SIZE):
+        for x in range(GLYPH_SIZE):
+            if px[x, y]:
+                grid[y][x] = 0
+                if x + 1 < GLYPH_SIZE and not px[x + 1, y]:
+                    grid[y][x + 1] = 6
+                if y + 1 < GLYPH_SIZE and not px[x, y + 1]:
+                    grid[y + 1][x] = 6
+
+    buf = bytearray(GLYPH_BYTES)
+    for y in range(GLYPH_SIZE):
+        for x_byte in range(8):
+            lo = grid[y][x_byte * 2] & 0x0F
+            hi = grid[y][x_byte * 2 + 1] & 0x0F
             buf[y * 8 + x_byte] = lo | (hi << 4)
     return bytes(buf)
 

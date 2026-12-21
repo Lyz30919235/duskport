@@ -25,7 +25,10 @@ from duskport.engines.ps1.kfont import (
     render_cjk_glyph_4bpp_drop_shadow,
     save_kfont_chunk,
 )
-from duskport.engines.ps1.twilight_script import TWILIGHT_KYUMEI_CHAPTERS
+from duskport.engines.ps1.twilight_script import (
+    TWILIGHT_EXPLORATION_CHAPTERS,
+    TWILIGHT_KYUMEI_CHAPTERS,
+)
 
 
 def _make_lui(rt: int, hi: int) -> int:
@@ -180,6 +183,69 @@ def test_kyumei_chapters_constant_complete() -> None:
     assert set(TWILIGHT_KYUMEI_CHAPTERS.keys()) == {"cap5", "cap6", "cap7", "cap8", "cap9", "capa", "caph"}
     total_scripts = sum(len(v["scripts"]) for v in TWILIGHT_KYUMEI_CHAPTERS.values())
     assert total_scripts == 13
+
+
+def test_exploration_chapters_constant_complete() -> None:
+    assert set(TWILIGHT_EXPLORATION_CHAPTERS.keys()) == {"cap0", "cap1", "cap2", "cap3", "cap4", "capx"}
+    for info in TWILIGHT_EXPLORATION_CHAPTERS.values():
+        assert {"exe", "kfont_slot", "max_sectors", "cdb", "scripts"}.issubset(info.keys())
+        assert info["max_sectors"] == 52
+    total_scripts = sum(len(v["scripts"]) for v in TWILIGHT_EXPLORATION_CHAPTERS.values())
+    assert total_scripts == 10
+
+
+def test_parse_and_patch_exe_font_table_exploration_3refs() -> None:
+    from duskport.engines.ps1.human_lz import human_compress
+
+    clut_512 = b"\x00\x7C" * 256  # 512B CLUT (探索篇 16 条调色板)
+    entry_count = 16
+    glyphs = [bytes([(i * 19) & 0xFF]) * GLYPH_BYTES for i in range(entry_count + 4)]
+    stream = bytearray()
+    seg_offs: list[int] = []
+    for s in [clut_512, *glyphs]:
+        seg_offs.append(len(stream))
+        stream.extend(human_compress(s))
+    kfont_bytes = bytes(stream)
+
+    text_addr = 0x80035000
+    tbl_va = 0x80038000
+    exe = bytearray(0x4000)
+    exe[0:8] = b"PS-X EXE"
+    struct.pack_into("<IIII", exe, 0x10, text_addr, 0, text_addr, len(exe) - EXE_HEADER_SIZE)
+
+    # 探索篇风格：1 ptr + 2 width = 3 对紧邻 lui+addiu
+    lo0 = tbl_va & 0xFFFF
+    hi0 = ((tbl_va >> 16) + (1 if lo0 & 0x8000 else 0)) & 0xFFFF
+    lo4 = (tbl_va + 4) & 0xFFFF
+    hi4 = (((tbl_va + 4) >> 16) + (1 if lo4 & 0x8000 else 0)) & 0xFFFF
+    code_off = EXE_HEADER_SIZE
+    struct.pack_into("<II", exe, code_off, _make_lui(1, hi0), _make_addiu(1, 1, lo0))
+    for k in range(2):
+        struct.pack_into("<II", exe, code_off + 16 * (k + 1), _make_lui(2, hi4), _make_addiu(2, 2, lo4))
+
+    tbl_file_off = tbl_va - text_addr + EXE_HEADER_SIZE
+    for i in range(entry_count):
+        seg_idx = 4 + (i % (len(glyphs) - 3))
+        struct.pack_into("<II", exe, tbl_file_off + i * 8, DEFAULT_KFONT_RAM_ADDR + seg_offs[seg_idx], 14)
+
+    info = parse_exe_font_table(bytes(exe), kfont_bytes)
+    assert info.entry_count == entry_count
+    assert len(info.refs_ptr) == 1
+    assert len(info.refs_wid) == 2
+
+    # 模式 B 尾嵌补丁：校验 3 对引用全部能读回尾嵌表
+    embed_va = DEFAULT_KFONT_RAM_ADDR + 0xE200  # lo=0x8400 触发有符号进位
+    embed_kfont = bytearray(0xE200)
+    big_tbl = struct.pack("<II", DEFAULT_KFONT_RAM_ADDR + 0x88, 14) * 28
+    embed_kfont.extend(big_tbl)
+    patched = patch_exe_font_table(bytes(exe), info, big_tbl, new_table_ram_va=embed_va)
+    assert len(patched) == len(exe)
+    for wid_site in info.refs_wid:
+        pva, wva, ents = read_font_table_at_refs(
+            patched, bytes(embed_kfont), info.refs_ptr[0], wid_site, 28
+        )
+        assert pva == embed_va and wva == embed_va + 4
+        assert len(ents) == 28 and ents[27] == (DEFAULT_KFONT_RAM_ADDR + 0x88, 14)
 
 
 def test_drop_shadow_glyph_renderer_and_tier4_fallback() -> None:

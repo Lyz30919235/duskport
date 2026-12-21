@@ -1,13 +1,13 @@
 """PlayStation 1 《黄昏症候群》EXE 静态 FontEntry 指针表解析、尾嵌重建与安全补丁器。
 
-经 MIPS 反汇编与 798/798 字节实证（《究明篇》CAP5..CAPH.EXE）：
+经 MIPS 反汇编实证（《探索篇》CAP0..CAPX.EXE 与《究明篇》CAP5..CAPH.EXE）：
 - 每个章节 EXE 的 `.data` 段含有一张活跃的 `FontEntry[N]` 表（8 B/项：`<II` = `(ram_ptr, width)`），
   其中 `ram_ptr = base_ram_addr + KFONT 对应压缩段的精确字节偏移`（`base_ram_addr = 0x8001A200`）。
-- 渲染时直接查 `FontEntry[script_id]`：全代码段恰好有 4 对紧邻 `lui+addiu` 指令引用活跃表
-  （1 处读 `ram_ptr` 送入 `human_lz_decompress`，3 处读 `width`）。
+- 渲染时直接查 `FontEntry[script_id]`：全代码段仅有紧邻 `lui+addiu` 指令引用活跃表
+  （《探索篇》3 对：1 ptr + 2 width；《究明篇》4 对：1 ptr + 3 width）。
 - 当新字库表项数 `<= orig_entries` 时使用模式 A（原地更新，零指令改动）；
   当新字库表项数 `> orig_entries` 时使用模式 B（将新 `FontEntry` 表 4 字节对齐尾嵌于 `KFONT` 末尾，
-  仅精准覆写上述 4 对 `lui+addiu` 指令的立即数，不改变 EXE 文件长度）。
+  仅精准覆写上述紧邻 `lui+addiu` 指令的立即数，不改变 EXE 文件长度）。
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ def parse_exe_font_table(
     kfont_bytes: bytes,
     base_ram_addr: int = DEFAULT_KFONT_RAM_ADDR,
 ) -> ExeFontTableInfo:
-    """定位 PS-X EXE 中的活跃 `FontEntry[N]` 表及 4 处 `lui+addiu` 引用指令。"""
+    """定位 PS-X EXE 中的活跃 `FontEntry[N]` 表及紧邻 `lui+addiu` 引用指令。"""
     if exe_bytes[:8] != b"PS-X EXE":
         raise ExeFontTableError("输入文件不是合法 PS-X EXE。")
     _, _, text_addr, _ = struct.unpack_from("<IIII", exe_bytes, 0x10)
@@ -460,7 +460,7 @@ def patch_exe_font_table(
             if dead_off + len(table_bytes) <= len(out):
                 out[dead_off : dead_off + len(table_bytes)] = table_bytes
     else:
-        # 模式 B：仅修改 4 对 lui+addiu 指向 KFONT 尾部嵌表
+        # 模式 B：仅修改紧邻 lui+addiu（探索篇 3 对 / 究明篇 4 对）指向 KFONT 尾部嵌表
         for site in table_info.refs_ptr:
             _patch_lui_addiu_pair(out, site, new_table_ram_va)
         for site in table_info.refs_wid:

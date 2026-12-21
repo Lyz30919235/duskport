@@ -12,8 +12,8 @@
 | **压缩算法** | Human LZ/RLE（88 指令，`MAX_LZ=35`） | **与《探索篇》0 差异（88/88 指令完全一致）** | 疑似自定义 `(decomp_size, comp_size)` 压缩流（待后续独立逆向） |
 | **字库容器** | `DAT/FONT/KFONT.CDB`（8 槽位） | `DAT/FONT/KFONT.CDB`（8 槽位） | 未见 `.CDB`；`SLPS_028.50` 内含 `FONT_DATA`、`FONT_SJIS`、`MSG_DATA`、`MSG_OFS_DATA` 标识 |
 | **KFONT CLUT 长度** | `512 B`（16 条调色板） | 正式槽位 `0,2,3,4,5,6,7` 为 **`352 B`**（11 条调色板）；仅 `slot 1` 为 `512 B` | 非 KFONT |
-| **KFONT 公共前缀** | 前 `0x10E`（270）槽位一致 | 前 `0xDD`（221）槽位一致，自 `0xDD` 起分叉 | — |
-| **字形索引机制** | `CAP*.EXE` 亦含静态 `FontEntry` 表（见 R-009） | **实证**：7 个 `CAP*.EXE` 静态硬编码 `FontEntry[N]` 表（8 B/项：`ram_ptr, width`），直接查表渲染 | 疑似 Shift-JIS/偏移表消息系统（待拆解 `TWILIGHT`/`SYNDROME`） |
+| **KFONT 公共前缀** | 前 `0x10C`（268）槽位一致 | 前 `0xDD`（221）槽位一致，自 `0xDD` 起分叉 | — |
+| **字形索引机制** | **实证**：6 个 `CAP*.EXE` 静态硬编码 `FontEntry[N]` 表（各 3 对 `lui+addiu`：1 ptr + 2 width，已同步闭环 R-009） | **实证**：7 个 `CAP*.EXE` 静态硬编码 `FontEntry[N]` 表（各 4 对 `lui+addiu`：1 ptr + 3 width） | 疑似 Shift-JIS/偏移表消息系统（待拆解 `TWILIGHT`/`SYNDROME`） |
 | **音视频** | 50 个 `mixed`（`.STR` + `XAPACK*.BIN`） | 68 个 `XAPACK*.BIN` + 4 个 `.STR` | `LADY`（495 MB，raw `submode=0x64` CD-XA 音视频流） |
 | **工具链复用结论** | 核心模块源头 | **100% 复用** Human LZ / `.CDB` / `disc_rebuild.py`；适配 `352 B` CLUT + `exe_font_table.py` | **不可直接复用**，需后续独立开发 Spike 容器解包器 |
 
@@ -69,8 +69,24 @@
 - 直接从最终 `.bin` 核验：`.cue` 首行匹配、16 个覆写文件（7 `CAP*.EXE` + 9 `.CDB`）字节与 SHA-256 100% 一致、全部 `FontEntry` 指针经 `lui+addiu` 反汇编验证指向合法 128B 字模、全盘 **6,764/6,764 行**反向解码 100% 逐字相等。
 - **未完成项**：PS1 模拟器/真机人眼字效、黑影清晰度与流程验收尚未执行。
 
-## 六、后续建议
+## 六、《探索篇》`FontEntry` 回迁构建与最终 `.bin` 端到端审计实证（`2026-12-21`）
 
-1. 在 PS1 模拟器（DuckStation / RetroArch）中加载《究明篇》与《探索篇》完整中文镜像做实机验收。
-2. 将 `exe_font_table.py` 的 `FontEntry` 静态指针表同步机制回迁至《探索篇》（详见 [RISKS.md](RISKS.md) R-009），并刷新《探索篇》镜像。
-3. 《再会篇》需在后续独立迭代中针对 `SLPS_028.50` 逆向 `TWILIGHT` 压缩算法与 `MSG_OFS_DATA`/`FONT_SJIS` 机制，不可强套 Human LZ / `.CDB` 解析器。
+经全代码段 MIPS 反汇编扫描确认，《探索篇》15 个 EXE 中仅 6 个章节 EXE（`CAP0`~`CAP4`/`CAPX`）引用 `KFONT`（`PROG.EXE`、`M*.EXE`、`SLPS_001.02` 均无引用），且各含**恰好 3 对紧邻 `lui+addiu` 引用**（1 处 `ptr` + 2 处 `width`，0 处死表引用，`script_id` 掩码为 `andi 0xFFFF`）。6 章公共前缀为 `0x000..0x10B`（`prefix_slot_count=0x10C`，保留非假名区 `0x00, 0x80..0x97, 0xBB..0x10B`）。已通过 `exe_font_table.py` 模式 B 尾嵌同步 + 4 层安全压缩无损重建全盘镜像，彻底闭环 [RISKS.md](RISKS.md) R-009：
+
+| 章节 EXE | `KFONT` 槽位 | 压缩模式 | 独立字符 | 原表 VA | 表项数（新/原） | 扇区（实测/上限） | 坏指令 | 尾嵌表 VA | 引用校验 | 校验行数 |
+| :--- | :-: | :--- | ---: | :---: | :---: | :---: | :-: | :---: | :---: | ---: |
+| `CAP0.EXE` | 0 | `aa_full_prefix` | 584 | `0x80093b34` | `852 / 548` | `43 / 52` | 0 | `0x8002dd68` | `3/3` OK | `311` EXACT |
+| `CAP1.EXE` | 3 | `drop_shadow_dedup_kana` | 978 | `0x80090ae8` | `1246 / 870` | `46 / 52` | 0 | `0x8002e938` | `3/3` OK | `828` EXACT |
+| `CAP2.EXE` | 1 | `drop_shadow_dedup_kana` | 1,068 | `0x8008c820` | `1336 / 865` | `50 / 52` | 0 | `0x800306c4` | `3/3` OK | `922` EXACT |
+| `CAP3.EXE` | 5 | `crisp_dedup_kana` | 890 | `0x80091f2c` | `1158 / 783` | `49 / 52` | 0 | `0x80030368` | `3/3` OK | `1,078` EXACT |
+| `CAP4.EXE` | 2 | `crisp_dedup_kana` | 955 | `0x80090bbc` | `1223 / 857` | `52 / 52` | 0 | `0x80031ba0` | `3/3` OK | `1,306` EXACT |
+| `CAPX.EXE` | 7 | `aa_full_prefix` | 429 | `0x80083b48` | `697 / 566` | `35 / 52` | 0 | `0x8002a0c0` | `3/3` OK | `247` EXACT |
+
+- 最终无损镜像：`dist/黄昏症候群探索篇_full_zh/黄昏症候群 探索篇 (ZH-FULL).bin/.cue`（`636,559,392 B`，101 文件，保留 `<license>` 与 50 个 `mixed` 音视频/XA 文件）；
+- 直接从最终 `.bin` 核验：`.cue` 首行匹配、13 个覆写文件（6 `CAP*.EXE` + 7 `.CDB`）字节与 SHA-256 100% 一致、`KFONT.CDB` 未改槽位 `4, 6` 与原盘 SHA-256 100% 一致、6/6 EXE 全部 `FontEntry` 指针经 `lui+addiu` 反汇编验证指向合法 128B 字模（`0` 空白中文字模）、全盘 **4,692/4,692 行**反向解码 100% 逐字相等。
+- **未完成项**：PS1 模拟器/真机人眼字效、黑影清晰度与流程验收尚未执行。
+
+## 七、后续建议
+
+1. 在 PS1 模拟器（DuckStation / RetroArch）中加载《探索篇》与《究明篇》完整中文镜像做实机验收。
+2. 《再会篇》需在后续独立迭代中针对 `SLPS_028.50` 逆向 `TWILIGHT` 压缩算法与 `MSG_OFS_DATA`/`FONT_SJIS` 机制，不可强套 Human LZ / `.CDB` 解析器。

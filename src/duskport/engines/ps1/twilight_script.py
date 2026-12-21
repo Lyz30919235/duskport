@@ -60,12 +60,16 @@ TWILIGHT_CAP0_KANJI_BASE_KFONT_SLOT = 0x10E
 # 由 6 个 CAP*.EXE 的 slot_table = (0, 3, 1, 5, 2, 7) 实证的完整章节与剧本块映射
 TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
     "cap0": {
+        "exe": "CAP0.EXE",
         "kfont_slot": 0,
+        "max_sectors": 52,
         "cdb": "DAT/CAP0/K0LINK.CDB",
         "scripts": ["DAT/CAP0/K0LINK.CDB/chunk_013.bin"],
     },
     "cap1": {
+        "exe": "CAP1.EXE",
         "kfont_slot": 3,
+        "max_sectors": 52,
         "cdb": "DAT/CAP1/K1LINK.CDB",
         "scripts": [
             "DAT/CAP1/K1LINK.CDB/chunk_018.bin",
@@ -73,7 +77,9 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
         ],
     },
     "cap2": {
+        "exe": "CAP2.EXE",
         "kfont_slot": 1,
+        "max_sectors": 52,
         "cdb": "DAT/CAP2/K2LINK.CDB",
         "scripts": [
             "DAT/CAP2/K2LINK.CDB/chunk_007.bin",
@@ -81,7 +87,9 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
         ],
     },
     "cap3": {
+        "exe": "CAP3.EXE",
         "kfont_slot": 5,
+        "max_sectors": 52,
         "cdb": "DAT/CAP3/K3LINK.CDB",
         "scripts": [
             "DAT/CAP3/K3LINK.CDB/chunk_000.bin",
@@ -89,7 +97,9 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
         ],
     },
     "cap4": {
+        "exe": "CAP4.EXE",
         "kfont_slot": 2,
+        "max_sectors": 52,
         "cdb": "DAT/CAP4/W4LINK.CDB",
         "scripts": [
             "DAT/CAP4/W4LINK.CDB/chunk_000.bin",
@@ -97,7 +107,9 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
         ],
     },
     "capx": {
+        "exe": "CAPX.EXE",
         "kfont_slot": 7,
+        "max_sectors": 52,
         "cdb": "DAT/CAPX/WXLINK.CDB",
         "scripts": ["DAT/CAPX/WXLINK.CDB/chunk_000.bin"],
     },

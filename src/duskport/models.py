@@ -109,3 +109,5 @@ class AndroidBuildSpec(BaseModel):
     payload_dir: str
     datapack_manifest: str = ""
     properties_file: str = ""
+    ui_theme: str = "twilight_human"
+    jp_source_bin: str = ""

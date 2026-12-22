@@ -2,6 +2,7 @@
 
 from .adapter import PS1Adapter
 from .cdb import CDBArchive, CDBChunk, CDBError
+from .disc_delta import build_ps1_delta, recompute_mode2_sector, verify_ps1_delta, verify_ps1_delta_stream
 from .disc_rebuild import (
     PS1DiscRebuildError,
     find_psxiso_tools,
@@ -52,6 +53,7 @@ __all__ = [
     "analyze_ps1_unpacked",
     "apply_sjis_inplace",
     "auto_recognize_kfont",
+    "build_ps1_delta",
     "detect_sector_geometry",
     "export_sheet_png",
     "extract_sjis_entries",
@@ -73,10 +75,13 @@ __all__ = [
     "rebuild_ps1_disc",
     "rebuild_twilight_chunk",
     "recognize_kfont_with_cache",
+    "recompute_mode2_sector",
     "render_cjk_glyph_4bpp",
     "save_kfont_chunk",
     "save_tbl_json",
     "scan_tim_headers",
     "script_id_to_char",
+    "verify_ps1_delta",
+    "verify_ps1_delta_stream",
     "verify_rebuilt_disc",
 ]

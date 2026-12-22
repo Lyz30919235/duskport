@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -34,6 +36,8 @@ class TouchOverlayView(context: Context) : FrameLayout(context) {
     var actionListener: OverlayActionListener? = null
     private var expanded = false
     private var padView: Ps1GamepadCanvas? = null
+    private var ps1MenuBtn: Button? = null
+    private val isSpike = BuildConfig.DUSK_UI_THEME == "twilight_spike"
 
     init {
         if (BuildConfig.DUSK_ENGINE == "ps1") {
@@ -47,14 +51,30 @@ class TouchOverlayView(context: Context) : FrameLayout(context) {
             )
 
             val menuBtn = Button(context).apply {
-                text = "菜单"
-                textSize = 12f
-                alpha = 0.65f
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.argb(120, 24, 24, 34))
-                setPadding(24, 10, 24, 10)
+                text = "设定"
+                typeface = Typeface.SERIF
+                textSize = 13f
+                alpha = 0.85f
+                isAllCaps = false
+                setTextColor(if (isSpike) Color.rgb(228, 236, 252) else Color.rgb(245, 248, 252))
+                setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
+                background = GradientDrawable().apply {
+                    if (isSpike) {
+                        setColor(Color.argb(185, 10, 18, 42))
+                        cornerRadius = 8f
+                        setStroke(2, Color.argb(200, 142, 170, 224))
+                    } else {
+                        setColor(Color.argb(190, 8, 10, 16))
+                        cornerRadius = 0f
+                        setStroke(2, Color.argb(215, 226, 235, 245))
+                    }
+                }
+                setPadding(28, 8, 28, 8)
+                minHeight = 0
+                minimumHeight = 0
                 setOnClickListener { actionListener?.onOpenMenu() }
             }
+            ps1MenuBtn = menuBtn
             addView(
                 menuBtn,
                 LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -117,6 +137,14 @@ class TouchOverlayView(context: Context) : FrameLayout(context) {
     }
 
     fun isControlsVisible(): Boolean = padView?.controlsVisible ?: true
+
+    fun updateLanguage(isJapanese: Boolean) {
+        ps1MenuBtn?.text = if (isJapanese) {
+            if (isSpike) "設定" else "準備"
+        } else {
+            if (isSpike) "设定" else "准备"
+        }
+    }
 
     private class Ps1GamepadCanvas(
         context: Context,

@@ -1,9 +1,14 @@
 #include "libretro.h"
+#include "ps1_delta.h"
 
 #include <GLES2/gl2.h>
 #include <android/log.h>
+#include <dirent.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <jni.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -73,6 +78,14 @@ struct BridgeState {
 
     std::atomic<uint32_t> input_mask{0};
 
+    // 双语虚拟光驱状态（zh=直读中文主盘，jp=通过 VFS v3 + DPD1 实时还原原版日文盘）
+    std::mutex delta_mutex;
+    std::atomic<bool> jp_mode_active{false};
+    std::string language_mode = "zh";
+    std::string virtual_bin_path;
+    std::string delta_file_path;
+    duskport::Ps1DeltaPatch delta_patch;
+
     // 视频帧缓冲（已归一化为 GL_RGB565 或 GL_RGBA8888）
     std::vector<uint8_t> video_buffer;
     unsigned frame_width = 0;
@@ -103,6 +116,8 @@ struct BridgeState {
 };
 
 BridgeState g_state;
+
+void init_dusk_vfs_interface(retro_vfs_interface* iface);
 
 void set_last_error(const std::string& msg) {
     g_state.last_error = msg;
@@ -260,6 +275,24 @@ bool environment_cb(unsigned cmd, void* data) {
         case RETRO_ENVIRONMENT_GET_USERNAME:
             if (data) *static_cast<const char**>(data) = "DuskPort";
             return true;
+
+        case RETRO_ENVIRONMENT_GET_VFS_INTERFACE: {
+            if (!data) return false;
+            auto* info = static_cast<retro_vfs_interface_info*>(data);
+            if (info->required_interface_version > 3) {
+                return false;
+            }
+            static retro_vfs_interface s_vfs_iface = {
+                nullptr, nullptr, nullptr, nullptr, nullptr,
+                nullptr, nullptr, nullptr, nullptr, nullptr,
+                nullptr, nullptr, nullptr, nullptr, nullptr,
+                nullptr, nullptr, nullptr, nullptr
+            };
+            init_dusk_vfs_interface(&s_vfs_iface);
+            info->required_interface_version = 3;
+            info->iface = &s_vfs_iface;
+            return true;
+        }
 
         default:
             return false;
@@ -523,6 +556,265 @@ void main() {
 
 } // namespace
 
+// ---------------- libretro VFS v3 虚拟光驱实现 ----------------
+
+struct retro_vfs_file_handle {
+    FILE* fp = nullptr;
+    std::string path;
+    bool is_virtual_jp = false;
+    int64_t virt_pos = 0;
+    uint32_t cache_lba = 0xFFFFFFFFu;
+    uint8_t cache_buf[duskport::kPs1SectorSize];
+};
+
+struct retro_vfs_dir_handle {
+    DIR* dir = nullptr;
+    struct dirent* cur = nullptr;
+    std::string base_path;
+};
+
+static bool dusk_is_virtual_game_bin(const char* path) {
+    if (!path || !g_state.jp_mode_active.load(std::memory_order_acquire)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_state.delta_mutex);
+    if (!g_state.delta_patch.is_loaded() || g_state.virtual_bin_path.empty()) {
+        return false;
+    }
+    std::string req(path);
+    if (req == g_state.virtual_bin_path) {
+        return true;
+    }
+    // 兼容相对或规范化差异：末尾匹配 /game.bin
+    const std::string suffix = "/game.bin";
+    if (req.size() >= suffix.size() &&
+        req.compare(req.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        return true;
+    }
+    return false;
+}
+
+static const char* dusk_vfs_get_path(retro_vfs_file_handle* stream) {
+    return stream ? stream->path.c_str() : nullptr;
+}
+
+static retro_vfs_file_handle* dusk_vfs_open(const char* path, unsigned mode, unsigned /*hints*/) {
+    if (!path) return nullptr;
+    const bool read_only = (mode & RETRO_VFS_FILE_ACCESS_READ) && !(mode & RETRO_VFS_FILE_ACCESS_WRITE);
+    if (read_only && dusk_is_virtual_game_bin(path)) {
+        std::string base_bin;
+        {
+            std::lock_guard<std::mutex> lock(g_state.delta_mutex);
+            base_bin = g_state.virtual_bin_path;
+        }
+        FILE* fp = std::fopen(base_bin.c_str(), "rb");
+        if (!fp) {
+            LOGE("VFS 虚拟日文盘无法打开基底镜像: %s", base_bin.c_str());
+            return nullptr;
+        }
+        auto* h = new retro_vfs_file_handle();
+        h->fp = fp;
+        h->path = path;
+        h->is_virtual_jp = true;
+        h->virt_pos = 0;
+        LOGI("VFS 虚拟光驱已映射为日文原盘: %s", path);
+        return h;
+    }
+
+    const char* fmode = "rb";
+    if ((mode & RETRO_VFS_FILE_ACCESS_READ_WRITE) == RETRO_VFS_FILE_ACCESS_READ_WRITE) {
+        fmode = (mode & RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING) ? "r+b" : "w+b";
+    } else if (mode & RETRO_VFS_FILE_ACCESS_WRITE) {
+        fmode = (mode & RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING) ? "r+b" : "wb";
+    }
+    FILE* fp = std::fopen(path, fmode);
+    if (!fp && (mode & RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING) && (mode & RETRO_VFS_FILE_ACCESS_WRITE)) {
+        fp = std::fopen(path, (mode & RETRO_VFS_FILE_ACCESS_READ) ? "w+b" : "wb");
+    }
+    if (!fp) return nullptr;
+    auto* h = new retro_vfs_file_handle();
+    h->fp = fp;
+    h->path = path;
+    h->is_virtual_jp = false;
+    return h;
+}
+
+static int dusk_vfs_close(retro_vfs_file_handle* stream) {
+    if (!stream) return -1;
+    int rc = 0;
+    if (stream->fp) {
+        rc = std::fclose(stream->fp);
+        stream->fp = nullptr;
+    }
+    delete stream;
+    return rc == 0 ? 0 : -1;
+}
+
+static int64_t dusk_vfs_size(retro_vfs_file_handle* stream) {
+    if (!stream || !stream->fp) return -1;
+    if (stream->is_virtual_jp) {
+        std::lock_guard<std::mutex> lock(g_state.delta_mutex);
+        return g_state.delta_patch.virtual_size_bytes();
+    }
+    off_t cur = ftello(stream->fp);
+    if (cur < 0) return -1;
+    if (fseeko(stream->fp, 0, SEEK_END) != 0) return -1;
+    off_t end = ftello(stream->fp);
+    fseeko(stream->fp, cur, SEEK_SET);
+    return static_cast<int64_t>(end);
+}
+
+static int64_t dusk_vfs_truncate(retro_vfs_file_handle* stream, int64_t length) {
+    if (!stream || !stream->fp || stream->is_virtual_jp) return -1;
+    return ftruncate(fileno(stream->fp), static_cast<off_t>(length)) == 0 ? 0 : -1;
+}
+
+static int64_t dusk_vfs_tell(retro_vfs_file_handle* stream) {
+    if (!stream || !stream->fp) return -1;
+    if (stream->is_virtual_jp) return stream->virt_pos;
+    return static_cast<int64_t>(ftello(stream->fp));
+}
+
+static int64_t dusk_vfs_seek(retro_vfs_file_handle* stream, int64_t offset, int seek_position) {
+    if (!stream || !stream->fp) return -1;
+    if (stream->is_virtual_jp) {
+        int64_t vlen = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_state.delta_mutex);
+            vlen = g_state.delta_patch.virtual_size_bytes();
+        }
+        int64_t next = stream->virt_pos;
+        if (seek_position == RETRO_VFS_SEEK_POSITION_START) next = offset;
+        else if (seek_position == RETRO_VFS_SEEK_POSITION_CURRENT) next += offset;
+        else if (seek_position == RETRO_VFS_SEEK_POSITION_END) next = vlen + offset;
+        else return -1;
+        if (next < 0) return -1;
+        stream->virt_pos = next;
+        return next;
+    }
+    int whence = SEEK_SET;
+    if (seek_position == RETRO_VFS_SEEK_POSITION_CURRENT) whence = SEEK_CUR;
+    else if (seek_position == RETRO_VFS_SEEK_POSITION_END) whence = SEEK_END;
+    if (fseeko(stream->fp, static_cast<off_t>(offset), whence) != 0) return -1;
+    return static_cast<int64_t>(ftello(stream->fp));
+}
+
+static int64_t dusk_vfs_read(retro_vfs_file_handle* stream, void* s, uint64_t len) {
+    if (!stream || !stream->fp || !s) return -1;
+    if (stream->is_virtual_jp) {
+        std::lock_guard<std::mutex> lock(g_state.delta_mutex);
+        int64_t got = g_state.delta_patch.read_virtual(
+            stream->fp, stream->virt_pos, static_cast<uint8_t*>(s),
+            static_cast<size_t>(len), &stream->cache_lba, stream->cache_buf);
+        if (got > 0) stream->virt_pos += got;
+        return got;
+    }
+    size_t n = std::fread(s, 1, static_cast<size_t>(len), stream->fp);
+    if (n == 0 && std::ferror(stream->fp)) return -1;
+    return static_cast<int64_t>(n);
+}
+
+static int64_t dusk_vfs_write(retro_vfs_file_handle* stream, const void* s, uint64_t len) {
+    if (!stream || !stream->fp || !s || stream->is_virtual_jp) return -1;
+    size_t n = std::fwrite(s, 1, static_cast<size_t>(len), stream->fp);
+    if (n == 0 && std::ferror(stream->fp)) return -1;
+    return static_cast<int64_t>(n);
+}
+
+static int dusk_vfs_flush(retro_vfs_file_handle* stream) {
+    if (!stream || !stream->fp) return -1;
+    return std::fflush(stream->fp) == 0 ? 0 : -1;
+}
+
+static int dusk_vfs_remove(const char* path) {
+    return path && std::remove(path) == 0 ? 0 : -1;
+}
+
+static int dusk_vfs_rename(const char* old_path, const char* new_path) {
+    return (old_path && new_path && std::rename(old_path, new_path) == 0) ? 0 : -1;
+}
+
+static int dusk_vfs_stat(const char* path, int32_t* size) {
+    if (!path) return 0;
+    if (dusk_is_virtual_game_bin(path)) {
+        if (size) {
+            std::lock_guard<std::mutex> lock(g_state.delta_mutex);
+            *size = static_cast<int32_t>(g_state.delta_patch.virtual_size_bytes());
+        }
+        return RETRO_VFS_STAT_IS_VALID;
+    }
+    struct stat st{};
+    if (::stat(path, &st) != 0) return 0;
+    int flags = RETRO_VFS_STAT_IS_VALID;
+    if (S_ISDIR(st.st_mode)) flags |= RETRO_VFS_STAT_IS_DIRECTORY;
+    else if (S_ISCHR(st.st_mode)) flags |= RETRO_VFS_STAT_IS_CHARACTER_SPECIAL;
+    if (size) *size = static_cast<int32_t>(st.st_size);
+    return flags;
+}
+
+static int dusk_vfs_mkdir(const char* dir) {
+    if (!dir) return -1;
+    if (::mkdir(dir, 0755) == 0) return 0;
+    return errno == EEXIST ? -2 : -1;
+}
+
+static retro_vfs_dir_handle* dusk_vfs_opendir(const char* dir, bool /*include_hidden*/) {
+    if (!dir) return nullptr;
+    DIR* d = ::opendir(dir);
+    if (!d) return nullptr;
+    auto* h = new retro_vfs_dir_handle();
+    h->dir = d;
+    h->base_path = dir;
+    return h;
+}
+
+static bool dusk_vfs_readdir(retro_vfs_dir_handle* dirstream) {
+    if (!dirstream || !dirstream->dir) return false;
+    dirstream->cur = ::readdir(dirstream->dir);
+    return dirstream->cur != nullptr;
+}
+
+static const char* dusk_vfs_dirent_get_name(retro_vfs_dir_handle* dirstream) {
+    return (dirstream && dirstream->cur) ? dirstream->cur->d_name : nullptr;
+}
+
+static bool dusk_vfs_dirent_is_dir(retro_vfs_dir_handle* dirstream) {
+    if (!dirstream || !dirstream->cur) return false;
+    if (dirstream->cur->d_type == DT_DIR) return true;
+    std::string full = dirstream->base_path + "/" + dirstream->cur->d_name;
+    struct stat st{};
+    return ::stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static int dusk_vfs_closedir(retro_vfs_dir_handle* dirstream) {
+    if (!dirstream) return -1;
+    int rc = dirstream->dir ? ::closedir(dirstream->dir) : 0;
+    delete dirstream;
+    return rc == 0 ? 0 : -1;
+}
+
+void init_dusk_vfs_interface(retro_vfs_interface* iface) {
+    iface->get_path = dusk_vfs_get_path;
+    iface->open = dusk_vfs_open;
+    iface->close = dusk_vfs_close;
+    iface->size = dusk_vfs_size;
+    iface->tell = dusk_vfs_tell;
+    iface->seek = dusk_vfs_seek;
+    iface->read = dusk_vfs_read;
+    iface->write = dusk_vfs_write;
+    iface->flush = dusk_vfs_flush;
+    iface->remove = dusk_vfs_remove;
+    iface->rename = dusk_vfs_rename;
+    iface->truncate = dusk_vfs_truncate;
+    iface->stat = dusk_vfs_stat;
+    iface->mkdir = dusk_vfs_mkdir;
+    iface->opendir = dusk_vfs_opendir;
+    iface->readdir = dusk_vfs_readdir;
+    iface->dirent_get_name = dusk_vfs_dirent_get_name;
+    iface->dirent_is_dir = dusk_vfs_dirent_is_dir;
+    iface->closedir = dusk_vfs_closedir;
+}
+
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
@@ -675,6 +967,86 @@ Java_com_duskport_shell_Ps1LibretroBridge_nativeUnload(
     JNIEnv* env, jobject /*thiz*/, jstring j_srm_path) {
     std::lock_guard<std::mutex> lock(g_state.core_mutex);
     unload_locked(jstring_to_utf8(env, j_srm_path));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_duskport_shell_Ps1LibretroBridge_nativeSetLanguageMode(
+    JNIEnv* env, jobject /*thiz*/,
+    jstring j_lang, jstring j_delta_path, jstring j_game_bin_path) {
+    std::string lang = jstring_to_utf8(env, j_lang);
+    std::string delta_path = jstring_to_utf8(env, j_delta_path);
+    std::string bin_path = jstring_to_utf8(env, j_game_bin_path);
+
+    std::lock_guard<std::mutex> lock(g_state.delta_mutex);
+    g_state.virtual_bin_path = bin_path;
+    if (lang == "jp") {
+        if (delta_path.empty()) {
+            g_state.jp_mode_active.store(false, std::memory_order_release);
+            g_state.language_mode = "zh";
+            return JNI_FALSE;
+        }
+        if (!g_state.delta_patch.is_loaded() || g_state.delta_file_path != delta_path) {
+            std::string err;
+            if (!g_state.delta_patch.load_from_file(delta_path, &err)) {
+                LOGE("加载日文差分补丁失败: %s", err.c_str());
+                g_state.jp_mode_active.store(false, std::memory_order_release);
+                g_state.language_mode = "zh";
+                return JNI_FALSE;
+            }
+            g_state.delta_file_path = delta_path;
+            LOGI("已加载 DPD1 差分补丁: %s (target=%u sectors)",
+                 delta_path.c_str(), g_state.delta_patch.target_sectors());
+        }
+        g_state.language_mode = "jp";
+        g_state.jp_mode_active.store(true, std::memory_order_release);
+        return JNI_TRUE;
+    }
+
+    g_state.language_mode = "zh";
+    g_state.jp_mode_active.store(false, std::memory_order_release);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_duskport_shell_Ps1LibretroBridge_nativeIsJapaneseActive(
+    JNIEnv* /*env*/, jobject /*thiz*/) {
+    return g_state.jp_mode_active.load(std::memory_order_acquire) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_duskport_shell_Ps1LibretroBridge_nativeReloadGame(
+    JNIEnv* env, jobject /*thiz*/, jstring j_game_path, jstring j_srm_path) {
+    std::lock_guard<std::mutex> lock(g_state.core_mutex);
+    if (!g_state.core_initialized || !g_state.api.load_game) {
+        set_last_error("核心尚未初始化");
+        return JNI_FALSE;
+    }
+    std::string game_path = jstring_to_utf8(env, j_game_path);
+    std::string srm_path = jstring_to_utf8(env, j_srm_path);
+
+    if (g_state.game_loaded) {
+        flush_sram_locked(srm_path);
+        g_state.api.unload_game();
+        g_state.game_loaded = false;
+    }
+    {
+        std::lock_guard<std::mutex> alock(g_state.audio_mutex);
+        g_state.audio_read_pos = 0;
+        g_state.audio_write_pos = 0;
+        g_state.audio_count = 0;
+    }
+
+    retro_game_info game{};
+    game.path = game_path.c_str();
+    if (!g_state.api.load_game(&game)) {
+        set_last_error("切换语言重挂载失败: " + game_path);
+        return JNI_FALSE;
+    }
+    g_state.game_loaded = true;
+    g_state.api.set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
+    restore_sram_locked(srm_path);
+    LOGI("已完成语言切换并重载游戏 (jp=%d)", g_state.jp_mode_active.load() ? 1 : 0);
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL

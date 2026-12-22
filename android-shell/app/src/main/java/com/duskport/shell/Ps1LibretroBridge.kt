@@ -41,6 +41,9 @@ object Ps1LibretroBridge {
     external fun nativeRunFrame()
     external fun nativeReset()
     external fun nativeUnload(srmPath: String)
+    external fun nativeSetLanguageMode(lang: String, deltaPath: String, gameBinPath: String): Boolean
+    external fun nativeIsJapaneseActive(): Boolean
+    external fun nativeReloadGame(gamePath: String, srmPath: String): Boolean
 
     external fun nativeSetInputMask(mask: Int)
     external fun nativeDrainAudio(outBuffer: ShortArray, maxSamples: Int): Int

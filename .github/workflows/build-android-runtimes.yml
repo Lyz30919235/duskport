@@ -39,7 +39,16 @@ jobs:
           java-version: "17"
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake zip file
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake zip file g++ zlib1g-dev
+
+      - name: Run host C++ DPD1 delta self-test
+        if: env.TARGET_ENGINE == 'ps1' || env.TARGET_ENGINE == 'all'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra \
+            android-shell/native/ps1_bridge/ps1_delta.cpp \
+            android-shell/native/ps1_bridge/test_delta_host.cpp \
+            -lz -o /tmp/test_delta_host
+          /tmp/test_delta_host
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1

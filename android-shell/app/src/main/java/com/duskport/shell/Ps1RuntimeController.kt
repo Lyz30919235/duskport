@@ -18,12 +18,21 @@ class Ps1RuntimeController(
     private val audioPlayer = Ps1AudioPlayer()
 
     private var emuThread: Thread? = null
+    private var gameCueFile: File? = null
+    private var gameBinFile: File? = null
+    private var deltaFile: File? = null
     private var srmFile: File? = null
     private var savesDir: File? = null
     private var currentMask = 0
     private var loaded = false
+    @Volatile
+    private var isJapanese = false
 
-    fun start(gameFile: File) {
+    fun isJapaneseMode(): Boolean = isJapanese
+
+    fun hasJapaneseDelta(): Boolean = deltaFile?.isFile == true
+
+    fun start(gameFile: File, initialJapanese: Boolean = false) {
         if (running.get()) return
         if (!Ps1LibretroBridge.isBridgeLoaded) {
             onFatalError("未加载 libduskport_libretro_bridge.so，请检查 arm64-v8a 原生库打包。")
@@ -41,8 +50,14 @@ class Ps1RuntimeController(
         savesDir = savDir
         val cardFile = File(savDir, "card1.srm")
         srmFile = cardFile
+        gameCueFile = gameFile
+        val binFile = File(gameFile.parentFile, "game.bin")
+        val dpdFile = File(gameFile.parentFile, "jp_delta.dpd")
+        gameBinFile = if (binFile.isFile) binFile else null
+        deltaFile = if (dpdFile.isFile) dpdFile else null
+        isJapanese = initialJapanese && hasJapaneseDelta()
 
-        onStatus("正在启动 PS1 核心…")
+        onStatus(if (isJapanese) "PS1 コアを起動中…" else "正在启动 PS1 核心…")
         Thread({
             val coreOk = Ps1LibretroBridge.nativeLoadCore(
                 coreFile.absolutePath,
@@ -52,6 +67,23 @@ class Ps1RuntimeController(
             if (!coreOk) {
                 onFatalError("核心初始化失败：${Ps1LibretroBridge.nativeGetLastError()}")
                 return@Thread
+            }
+
+            if (isJapanese && hasJapaneseDelta() && gameBinFile != null) {
+                val okJp = Ps1LibretroBridge.nativeSetLanguageMode(
+                    "jp",
+                    deltaFile!!.absolutePath,
+                    gameBinFile!!.absolutePath,
+                )
+                if (!okJp) {
+                    isJapanese = false
+                }
+            } else {
+                Ps1LibretroBridge.nativeSetLanguageMode(
+                    "zh",
+                    deltaFile?.absolutePath ?: "",
+                    gameBinFile?.absolutePath ?: "",
+                )
             }
 
             val gameOk = Ps1LibretroBridge.nativeLoadGame(
@@ -162,19 +194,64 @@ class Ps1RuntimeController(
         }
     }
 
+    private fun stateFile(slot: Int): File? {
+        val dir = savesDir ?: return null
+        val langTag = if (isJapanese) "jp" else "zh"
+        return File(dir, "slot_${langTag}_${slot}.state")
+    }
+
+    fun getSlotExistsArray(): BooleanArray = BooleanArray(3) { idx ->
+        stateFile(idx + 1)?.isFile == true
+    }
+
     fun saveState(slot: Int): Boolean {
-        val dir = savesDir ?: return false
+        val target = stateFile(slot) ?: return false
         if (!loaded || !Ps1LibretroBridge.isBridgeLoaded) return false
-        val target = File(dir, "slot_${slot}.state")
         return Ps1LibretroBridge.nativeSaveState(target.absolutePath)
     }
 
     fun loadState(slot: Int): Boolean {
-        val dir = savesDir ?: return false
+        val target = stateFile(slot) ?: return false
         if (!loaded || !Ps1LibretroBridge.isBridgeLoaded) return false
-        val target = File(dir, "slot_${slot}.state")
         if (!target.isFile) return false
         return Ps1LibretroBridge.nativeLoadState(target.absolutePath)
+    }
+
+    fun switchLanguage(targetJapanese: Boolean, onDone: (Boolean, Boolean) -> Unit) {
+        if (!loaded || !Ps1LibretroBridge.isBridgeLoaded) {
+            onDone(false, isJapanese)
+            return
+        }
+        val cue = gameCueFile ?: run {
+            onDone(false, isJapanese)
+            return
+        }
+        val card = srmFile ?: run {
+            onDone(false, isJapanese)
+            return
+        }
+        val wantJp = targetJapanese && hasJapaneseDelta() && gameBinFile != null
+        val wasPaused = paused.get()
+        paused.set(true)
+        audioPlayer.pause()
+
+        Thread({
+            val lang = if (wantJp) "jp" else "zh"
+            val modeOk = Ps1LibretroBridge.nativeSetLanguageMode(
+                lang,
+                deltaFile?.absolutePath ?: "",
+                gameBinFile?.absolutePath ?: "",
+            )
+            val reloadOk = modeOk && Ps1LibretroBridge.nativeReloadGame(cue.absolutePath, card.absolutePath)
+            if (reloadOk) {
+                isJapanese = wantJp
+            }
+            if (!wasPaused) {
+                paused.set(false)
+                audioPlayer.resume()
+            }
+            onDone(reloadOk, isJapanese)
+        }, "DuskPS1LangSwitch").start()
     }
 
     fun resetGame() {

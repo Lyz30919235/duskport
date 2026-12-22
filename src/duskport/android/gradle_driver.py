@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from duskport.android.packager import copy_payload_tree
+from duskport.engines.ps1.disc_delta import build_ps1_delta, verify_ps1_delta
 from duskport.models import AndroidBuildSpec, EngineType
 
 ENGINE_FLAVOR_MAP = {
@@ -62,6 +63,7 @@ class GradleDriver:
             f"duskport.engine={flavor}",
             f"duskport.packMode={spec.pack_mode}",
             f"duskport.abi={spec.abi}",
+            f"duskport.uiTheme={spec.ui_theme}",
         ]
         if keystore_path:
             # Java Properties 路径统一使用正斜杠，避免反斜杠转义问题
@@ -81,6 +83,42 @@ class GradleDriver:
             src = Path(spec.payload_dir)
             dst = self._standalone_assets_dir()
             copy_payload_tree(src, dst, spec.engine)
+            if spec.engine == EngineType.PS1 and spec.jp_source_bin:
+                jp_bin = Path(spec.jp_source_bin)
+                if not jp_bin.is_file():
+                    raise GradleBuildError(f"未找到原版日文镜像用于生成差分补丁：{jp_bin}")
+                zh_bin = dst / "game.bin"
+                if not zh_bin.is_file():
+                    bins = sorted(dst.glob("*.bin"))
+                    if len(bins) != 1:
+                        raise GradleBuildError("无法唯一确定 PS1 主中文镜像以生成 jp_delta.dpd")
+                    zh_bin = bins[0]
+                dpd_dst = dst / "jp_delta.dpd"
+                # 支持复用同目录已生成的缓存差分，但每次必须严格校验 100% SHA-256 还原一致
+                cached_dpd = self.android_shell_dir.parent / "dist" / "jp_deltas" / f"{spec.game_id}_jp_delta.dpd"
+                if not cached_dpd.is_file():
+                    alt_slug = ""
+                    if "tansaku" in spec.application_id:
+                        alt_slug = "tansaku"
+                    elif "kyumei" in spec.application_id:
+                        alt_slug = "kyumei"
+                    elif "saikai" in spec.application_id:
+                        alt_slug = "saikai"
+                    if alt_slug:
+                        cached_dpd = self.android_shell_dir.parent / "dist" / "jp_deltas" / f"{alt_slug}_jp_delta.dpd"
+
+                reused = False
+                if cached_dpd.is_file():
+                    try:
+                        verify_ps1_delta(zh_bin, cached_dpd, jp_bin)
+                        shutil.copy2(cached_dpd, dpd_dst)
+                        reused = True
+                    except ValueError:
+                        reused = False
+
+                if not reused:
+                    build_ps1_delta(zh_bin, jp_bin, dpd_dst)
+                    verify_ps1_delta(zh_bin, dpd_dst, jp_bin)
 
         return props_path
 

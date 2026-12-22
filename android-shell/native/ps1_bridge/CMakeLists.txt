@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(duskport_libretro_bridge SHARED
     ps1_bridge.cpp
+    ps1_delta.cpp
 )
 
 target_include_directories(duskport_libretro_bridge PRIVATE
@@ -30,4 +31,5 @@ target_link_libraries(duskport_libretro_bridge PRIVATE
     dl
     GLESv2
     m
+    z
 )

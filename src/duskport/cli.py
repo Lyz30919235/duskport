@@ -271,6 +271,8 @@ def cmd_build_apk(cfg: AppConfig, args: argparse.Namespace) -> int:
         version_code=args.version_code,
         version_name=args.version_name,
         skip_staging_copy=bool(args.source_dir),
+        ui_theme=args.ui_theme,
+        jp_source_bin=str(Path(args.jp_source_bin).resolve()) if args.jp_source_bin else "",
     )
     driver = GradleDriver(cfg.android_shell_path, android_home=cfg.android_home)
     props = driver.write_properties(
@@ -493,6 +495,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_apk.add_argument("--version-name", default="1.0.0", help="Android versionName")
     p_apk.add_argument("--out-apk", default=None, help="构建完成后输出 APK 的目标路径")
     p_apk.add_argument("--clean-staging", action="store_true", help="构建完成后清理 standalone/assets/game 临时目录")
+    p_apk.add_argument("--ui-theme", choices=["twilight_human", "twilight_spike"], default="twilight_human", help="原作风格设置界面主题")
+    p_apk.add_argument("--jp-source-bin", default=None, help="可选：原版日文 .bin 路径，自动生成并校验双语切换差分 jp_delta.dpd")
     p_apk.add_argument("--keystore", default=None, help="可选 Release 签名密钥库路径")
     p_apk.add_argument("--store-pass", default=None, help="密钥库密码")
     p_apk.add_argument("--key-alias", default=None, help="签名密钥别名")

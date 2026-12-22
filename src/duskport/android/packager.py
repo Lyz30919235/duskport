@@ -180,6 +180,8 @@ class AndroidPackager:
         version_code: int = 1,
         version_name: str = "1.0.0",
         skip_staging_copy: bool = False,
+        ui_theme: str = "twilight_human",
+        jp_source_bin: str = "",
     ) -> AndroidBuildSpec:
         """按体积阈值将回封游戏资源分发至对应打包模式目录，并输出 duskport_build.json。"""
         items = collect_payload_files(packed_dir, record.engine)
@@ -228,6 +230,8 @@ class AndroidPackager:
             threshold_bytes=self.threshold_bytes,
             payload_dir=str(payload_dir),
             datapack_manifest=manifest_path_str,
+            ui_theme=(ui_theme or "twilight_human").strip() or "twilight_human",
+            jp_source_bin=(jp_source_bin or "").strip(),
         )
         build_json = game_dist / "duskport_build.json"
         build_json.write_text(spec.model_dump_json(indent=2), encoding="utf-8")

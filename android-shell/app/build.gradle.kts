@@ -17,6 +17,7 @@ val appName = duskProps.getProperty("duskport.appName", "DuskPort")
 val appVerCode = duskProps.getProperty("duskport.versionCode", "1").toIntOrNull() ?: 1
 val appVerName = duskProps.getProperty("duskport.versionName", "1.0.0")
 val targetAbi = duskProps.getProperty("duskport.abi", "arm64-v8a")
+val uiTheme = duskProps.getProperty("duskport.uiTheme", "twilight_human").trim()
 
 val keystorePath = duskProps.getProperty("duskport.keystorePath", "").trim()
 val keystorePass = duskProps.getProperty("duskport.keystorePass", "")
@@ -34,6 +35,7 @@ android {
         versionCode = appVerCode
         versionName = appVerName
         resValue("string", "app_name", appName)
+        buildConfigField("String", "DUSK_UI_THEME", "\"$uiTheme\"")
 
         ndk {
             abiFilters.add(targetAbi)
@@ -41,7 +43,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("bin", "cue", "img", "chd", "pbp", "iso")
+        noCompress += listOf("bin", "cue", "img", "chd", "pbp", "iso", "dpd")
     }
 
     packaging {

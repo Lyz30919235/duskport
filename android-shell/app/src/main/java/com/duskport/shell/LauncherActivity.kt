@@ -15,7 +15,6 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -38,10 +37,14 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var touchOverlay: TouchOverlayView
+    private var settingsOverlay: OriginalSettingsOverlay? = null
 
     private var ps1SurfaceView: Ps1SurfaceView? = null
     private var ps1Controller: Ps1RuntimeController? = null
     private var opacityLevel = 1 // 0=低, 1=中, 2=高
+    private var prefJapanese = false
+
+    private val prefs by lazy { getSharedPreferences("duskport_prefs", MODE_PRIVATE) }
 
     private val pickDatapackLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -144,6 +147,129 @@ class LauncherActivity : AppCompatActivity() {
 
         setContentView(rootLayout)
 
+        prefJapanese = prefs.getString("game_lang", "zh") == "jp"
+        touchOverlay.updateLanguage(prefJapanese)
+
+        if (BuildConfig.DUSK_ENGINE == "ps1") {
+            val overlay = OriginalSettingsOverlay(this).apply {
+                visibility = View.GONE
+                listener = object : OriginalSettingsOverlay.Listener {
+                    override fun onSwitchLanguage(targetJapanese: Boolean) {
+                        val ctrl = ps1Controller ?: return
+                        if (!ctrl.hasJapaneseDelta()) {
+                            toast(if (ctrl.isJapaneseMode()) "日本語パッチが同梱されていません" else "未内置日文差分补丁")
+                            return
+                        }
+                        if (targetJapanese == ctrl.isJapaneseMode()) return
+                        ctrl.switchLanguage(targetJapanese) { ok, activeJp ->
+                            runOnUiThread {
+                                if (ok) {
+                                    prefJapanese = activeJp
+                                    prefs.edit().putString("game_lang", if (activeJp) "jp" else "zh").apply()
+                                    touchOverlay.updateLanguage(activeJp)
+                                    refreshSettingsOverlay()
+                                    toast(if (activeJp) "日本語に切り替えました" else "已切换为简体中文")
+                                } else {
+                                    toast(if (ctrl.isJapaneseMode()) "言語切り替えに失敗しました" else "语言切换失败")
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onSaveState(slot: Int) {
+                        val ctrl = ps1Controller ?: return
+                        val ok = ctrl.saveState(slot)
+                        val jp = ctrl.isJapaneseMode()
+                        toast(
+                            if (ok) {
+                                if (jp) "スロット$slot にセーブしました" else "已保存即时存档槽 $slot"
+                            } else {
+                                if (jp) "セーブに失敗しました" else "即时存档失败"
+                            }
+                        )
+                        refreshSettingsOverlay()
+                    }
+
+                    override fun onLoadState(slot: Int) {
+                        val ctrl = ps1Controller ?: return
+                        val ok = ctrl.loadState(slot)
+                        val jp = ctrl.isJapaneseMode()
+                        toast(
+                            if (ok) {
+                                if (jp) "スロット$slot をロードしました" else "已读取即时存档槽 $slot"
+                            } else {
+                                if (jp) "ロードできませんでした" else "槽 $slot 暂无存档或读取失败"
+                            }
+                        )
+                        if (ok) settingsOverlay?.hide()
+                    }
+
+                    override fun onFlushMemoryCard() {
+                        val ctrl = ps1Controller ?: return
+                        val ok = ctrl.flushSaveRam()
+                        val jp = ctrl.isJapaneseMode()
+                        toast(
+                            if (ok) {
+                                if (jp) "メモリーカードに記録しました" else "记忆卡已保存"
+                            } else {
+                                if (jp) "記録データがありません" else "当前暂无可写入记忆卡数据"
+                            }
+                        )
+                    }
+
+                    override fun onCycleOpacity() {
+                        opacityLevel = (opacityLevel + 1) % 3
+                        val a = when (opacityLevel) {
+                            0 -> 0.28f
+                            1 -> 0.55f
+                            else -> 0.85f
+                        }
+                        touchOverlay.setControlsOpacity(a)
+                        refreshSettingsOverlay()
+                    }
+
+                    override fun onToggleControlsVisible() {
+                        touchOverlay.setControlsVisible(!touchOverlay.isControlsVisible())
+                        refreshSettingsOverlay()
+                    }
+
+                    override fun onToggleMute() {
+                        val ctrl = ps1Controller ?: return
+                        val muted = ctrl.toggleMute()
+                        val jp = ctrl.isJapaneseMode()
+                        toast(
+                            if (muted) {
+                                if (jp) "サウンド：オフ" else "已静音"
+                            } else {
+                                if (jp) "サウンド：オン" else "已恢复声音"
+                            }
+                        )
+                        refreshSettingsOverlay()
+                    }
+
+                    override fun onResetGame() {
+                        val ctrl = ps1Controller ?: return
+                        ctrl.resetGame()
+                        val jp = ctrl.isJapaneseMode()
+                        settingsOverlay?.hide()
+                        toast(if (jp) "タイトルに戻ります" else "已返回标题画面")
+                    }
+
+                    override fun onClose() {
+                        settingsOverlay?.hide()
+                    }
+                }
+            }
+            settingsOverlay = overlay
+            rootLayout.addView(
+                overlay,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
         if (BuildConfig.DUSK_PACK_MODE == "external") {
             val pickBtn = Button(this).apply {
                 text = getString(R.string.pick_datapack_btn)
@@ -234,7 +360,7 @@ class LauncherActivity : AppCompatActivity() {
                 },
             )
             ps1Controller = controller
-            controller.start(launchFile)
+            controller.start(launchFile, initialJapanese = prefJapanese)
             return
         }
 
@@ -246,64 +372,27 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun showPs1Menu() {
-        val ctrl = ps1Controller ?: return
-        val opacityLabels = arrayOf("低", "中", "高")
-        val muteLabel = if (ctrl.isMuted()) "取消静音" else "静音"
-        val visLabel = if (touchOverlay.isControlsVisible()) "隐藏虚拟手柄" else "显示虚拟手柄"
-        val items = arrayOf(
-            "即时存档（槽位 1）",
-            "即时存档（槽位 2）",
-            "即时存档（槽位 3）",
-            "即时读档（槽位 1）",
-            "即时读档（槽位 2）",
-            "即时读档（槽位 3）",
-            "立即保存记忆卡 (.srm)",
-            "手柄透明度：${opacityLabels[opacityLevel]}（点击切换）",
-            visLabel,
-            muteLabel,
-            "重启游戏",
+    private fun currentSettingsSnapshot(): OriginalSettingsOverlay.Snapshot? {
+        val ctrl = ps1Controller ?: return null
+        return OriginalSettingsOverlay.Snapshot(
+            isJapanese = ctrl.isJapaneseMode(),
+            hasJpDelta = ctrl.hasJapaneseDelta(),
+            opacityLevel = opacityLevel,
+            controlsVisible = touchOverlay.isControlsVisible(),
+            muted = ctrl.isMuted(),
+            slotExists = ctrl.getSlotExistsArray(),
         )
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.app_name))
-            .setItems(items) { _, which ->
-                when (which) {
-                    0, 1, 2 -> {
-                        val slot = which + 1
-                        val ok = ctrl.saveState(slot)
-                        toast(if (ok) "已保存即时存档槽 $slot" else "即时存档失败")
-                    }
-                    3, 4, 5 -> {
-                        val slot = which - 2
-                        val ok = ctrl.loadState(slot)
-                        toast(if (ok) "已读取即时存档槽 $slot" else "槽 $slot 暂无存档或读取失败")
-                    }
-                    6 -> {
-                        val ok = ctrl.flushSaveRam()
-                        toast(if (ok) "记忆卡已保存" else "当前暂无可写入记忆卡数据")
-                    }
-                    7 -> {
-                        opacityLevel = (opacityLevel + 1) % 3
-                        val a = when (opacityLevel) {
-                            0 -> 0.28f
-                            1 -> 0.55f
-                            else -> 0.85f
-                        }
-                        touchOverlay.setControlsOpacity(a)
-                    }
-                    8 -> touchOverlay.setControlsVisible(!touchOverlay.isControlsVisible())
-                    9 -> {
-                        val muted = ctrl.toggleMute()
-                        toast(if (muted) "已静音" else "已恢复声音")
-                    }
-                    10 -> {
-                        ctrl.resetGame()
-                        toast("已重启游戏")
-                    }
-                }
-            }
-            .setNegativeButton("继续游戏", null)
-            .show()
+    }
+
+    private fun refreshSettingsOverlay() {
+        val snap = currentSettingsSnapshot() ?: return
+        settingsOverlay?.updateState(snap)
+    }
+
+    private fun showPs1Menu() {
+        val snap = currentSettingsSnapshot() ?: return
+        touchOverlay.updateLanguage(snap.isJapanese)
+        settingsOverlay?.show(snap)
     }
 
     private fun verifyAndMountExternalPack(treeUri: Uri) {
@@ -386,6 +475,17 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val overlay = settingsOverlay
+        if (overlay != null && overlay.isShowing()) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> { overlay.moveSelection(-1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { overlay.moveSelection(1); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { overlay.toggleCurrentSide(); return true }
+                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> { overlay.triggerSelected(); return true }
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { overlay.hide(); return true }
+            }
+            return true
+        }
         val bit = mapKeyEventToPadBit(keyCode)
         if (bit != 0 && ps1Controller != null) {
             ps1Controller?.updateKeyBit(bit, true)

@@ -169,3 +169,46 @@ def test_ps1_non_ascii_bin_cue_normalized_to_ascii(tmp_path: Path) -> None:
     # 确认源目录原文件未被修改
     assert orig_bin.is_file()
     assert orig_cue.read_text(encoding="utf-8") == orig_cue_text
+
+
+def test_ps1_bilingual_ui_theme_and_dpd_generation(tmp_path: Path) -> None:
+    from duskport.engines.ps1.disc_delta import SECTOR_SIZE, recompute_mode2_sector, verify_ps1_delta
+
+    def make_sec(lba: int, seed: int) -> bytes:
+        b = bytearray(SECTOR_SIZE)
+        b[0:12] = b"\x00" + b"\xff" * 10 + b"\x00"
+        b[15] = 2
+        b[16:20] = bytes([0, 0, 0x08, 0])
+        b[20:24] = b[16:20]
+        for i in range(2048):
+            b[24 + i] = (seed * 19 + i) & 0xFF
+        return recompute_mode2_sector(bytes(b), lba)
+
+    zh_dir = tmp_path / "zh"
+    jp_dir = tmp_path / "jp"
+    zh_dir.mkdir()
+    jp_dir.mkdir()
+    (zh_dir / "中文版.bin").write_bytes(make_sec(0, 1) + make_sec(1, 2))
+    (zh_dir / "中文版.cue").write_text('FILE "中文版.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n', encoding="utf-8")
+    jp_bin = jp_dir / "orig_jp.bin"
+    jp_bin.write_bytes(make_sec(0, 1) + make_sec(1, 99))
+
+    packager = AndroidPackager(dist_dir=tmp_path / "dist", standalone_max_mb=1536)
+    spec = packager.stage(
+        _make_record("saikai_bi", EngineType.PS1, title="黄昏症候群 再会篇"),
+        zh_dir,
+        ui_theme="twilight_spike",
+        jp_source_bin=str(jp_bin),
+        skip_staging_copy=True,
+    )
+    shell_dir = tmp_path / "shell"
+    driver = GradleDriver(shell_dir)
+    props = driver.write_properties(spec, sync_assets=True)
+    text = props.read_text(encoding="utf-8")
+    assert "duskport.uiTheme=twilight_spike" in text
+
+    staged_dir = shell_dir / "app" / "src" / "standalone" / "assets" / "game"
+    assert (staged_dir / "game.bin").is_file()
+    assert (staged_dir / "game.cue").is_file()
+    assert (staged_dir / "jp_delta.dpd").is_file()
+    assert verify_ps1_delta(staged_dir / "game.bin", staged_dir / "jp_delta.dpd", jp_bin)["ok"] is True

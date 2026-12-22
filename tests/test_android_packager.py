@@ -133,3 +133,39 @@ def test_runtime_manager_requires_both_ps1_sos(tmp_path: Path) -> None:
     report = rt.status_report("arm64-v8a")
     assert report["ps1"]["ready"] is True
     assert report["ps1"]["missing_sos"] == []
+
+
+def test_ps1_non_ascii_bin_cue_normalized_to_ascii(tmp_path: Path) -> None:
+    src_dir = tmp_path / "src_zh"
+    src_dir.mkdir()
+    orig_bin = src_dir / "黄昏症候群 探索篇 (ZH-FULL).bin"
+    orig_cue = src_dir / "黄昏症候群 探索篇 (ZH-FULL).cue"
+    orig_bin_bytes = b"PS1_RAW_SECTOR_BYTES_123456"
+    orig_cue_text = (
+        'FILE "黄昏症候群 探索篇 (ZH-FULL).bin" BINARY\n'
+        "  TRACK 01 MODE2/2352\n"
+        "    INDEX 01 00:00:00\n"
+    )
+    orig_bin.write_bytes(orig_bin_bytes)
+    orig_cue.write_text(orig_cue_text, encoding="utf-8", newline="\n")
+
+    packager = AndroidPackager(dist_dir=tmp_path / "dist", standalone_max_mb=1536)
+    spec = packager.stage(
+        _make_record("twilight_cn", EngineType.PS1, title="黄昏症候群 探索篇"),
+        src_dir,
+        skip_staging_copy=True,
+    )
+    shell_dir = tmp_path / "shell"
+    driver = GradleDriver(shell_dir)
+    driver.write_properties(spec, sync_assets=True)
+
+    staged_dir = shell_dir / "app" / "src" / "standalone" / "assets" / "game"
+    assert sorted(p.name for p in staged_dir.iterdir()) == ["game.bin", "game.cue"]
+    assert (staged_dir / "game.bin").read_bytes() == orig_bin_bytes
+    norm_cue = (staged_dir / "game.cue").read_text(encoding="utf-8")
+    assert 'FILE "game.bin" BINARY' in norm_cue
+    assert "TRACK 01 MODE2/2352" in norm_cue
+    assert "INDEX 01 00:00:00" in norm_cue
+    # 确认源目录原文件未被修改
+    assert orig_bin.is_file()
+    assert orig_cue.read_text(encoding="utf-8") == orig_cue_text

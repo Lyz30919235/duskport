@@ -2,7 +2,7 @@
 
 > 本文档是可执行操作方法的**单一权威来源**。
 > **重要声明**：文档中列出的命令仅作为有依据的操作参考，**不构成自动执行授权**；命令已配置不等于执行成功。
-> 核验日期：`2026-12-20`（范围：本机 Windows PowerShell 5.1；注意 PowerShell 5.1 禁用 `&&`/`||`，请使用 `;`）。
+> 核验日期：`2026-12-22`（范围：本机 Windows PowerShell 5.1；注意 PowerShell 5.1 禁用 `&&`/`||`，请使用 `;`）。
 
 ## 一、已在本机验证通过的操作
 
@@ -63,24 +63,30 @@
 - 已验证结果（`2026-12-20`）：生成 `dist/黄昏症候群探索篇_full_zh/黄昏症候群 探索篇 (ZH-FULL).bin`（`636,540,576 B`）与规范化 `.cue`；保留 `<license>` 与全部 50 个 `mixed` 音视频文件（`data: 51, mixed: 50`），总文件数 `101`，`BOOT=SLPS_001.02`；直接从最终 `.bin` 解包校验全部 7 个 `.CDB`（`KFONT.CDB` + 6 个章节 `LINK.CDB`）SHA-256 100% 一致，6 个 `KFONT` 槽位均 `<= 52` 扇区（`40/49/52/45/48/33`，零 `>=0xE0` 坏指令），10 个剧本块 **4,692/4,692 行**往返解码逐字一致；同步刷新修复版 `黄昏症候群 探索篇 (ZH-CAP0).bin/.cue`。
 - 待完成验收：在 DuckStation / RetroArch 等 PS1 模拟器加载 `.cue` 启动并抽检全部 6 章，人工确认中文字形、描边、断行及对话推进正常。
 
-### 7. Android 环境引导与运行时 `.so` 底座编译
-- 状态：**未执行**（本机暂缺 Android SDK/NDK、`CMake`、`Ninja` 与 `Gradle`）。
-- 本地检查命令（仅检查与提示安装指令）：
+### 7. Android 最小环境、云端 `.so` 底座与 Gradle Wrapper
+- 状态：**PS1 `arm64-v8a` 已在本机与 GitHub Actions 验证通过**（`2026-12-22`）；Kirikiri2 / NScripter 底座尚未触发云端编译。
+- 本机最小 Android SDK 34（官方 Command-line Tools `24.0.0`，注意新版 `android.exe` 使用 `/` 分隔包名）：
   ```powershell
-  .\android-shell\scripts\setup_windows_env.ps1
+  $sdkRoot = "$env:LOCALAPPDATA\Android\Sdk"
+  & "$sdkRoot\cmdline-tools\latest\bin\android.exe" --no-metrics --sdk="$sdkRoot" sdk install "platforms/android-34" "build-tools/34.0.0" "platform-tools"
   ```
-- 云端 CI 构建（需先推送至 GitHub 公共仓库）：在 GitHub Actions 中手动触发 `.github/workflows/build-android-runtimes.yml`，选择 `engine`（`all` / `kirikiri2` / `nscripter` / `ps1`）与 `abi`（默认 `arm64-v8a`），下载产物并解压至 `android-shell/prebuilt_jniLibs/`。
-- 注意：`build-android-runtimes.yml` 尚未在真实 GitHub 仓库上触发运行过（已配置 ≠ 执行成功）。
+- 云端 CI 构建（`android-shell/native/**`、`build_runtimes.sh` 或工作流变更推送 `main` 时自动触发 `ps1/arm64-v8a`，也可手动 `workflow_dispatch`）：
+  - Run `50962662017` 已全绿并发布公开 prerelease `runtime-ps1-arm64-v8a`（含 `libpcsx_rearmed_libretro_android.so`、`libduskport_libretro_bridge.so` 与 `SHA256SUMS.txt`），下载校验后解压至 `android-shell/prebuilt_jniLibs/ps1/arm64-v8a/`。
+- `android-shell/` 已内置 Gradle 8.9 Wrapper（`gradlew` / `gradlew.bat` / `gradle/wrapper/`），无需系统全局安装 Gradle。
 
-### 8. Android APK 预备与真实构建
+### 8. Android APK 预备与真实构建（含 PS1 三部曲独立 APK）
 - 仅预备配置（已在合成测试与 CLI E2E 验证）：
   ```powershell
   .\.venv\Scripts\duskport.exe build-apk "<game_id>" --mode auto --prepare-only
   ```
-- 真实构建（**未执行**，依赖 `ANDROID_HOME`、Gradle 及对应 `.so` 底座）：
+- 真实构建 PS1 `standalone` 独立 APK（**已于 `2026-12-22` 在本机完成三部曲构建、v2 签名、ELF64 AArch64、`ZIP_STORED` 与内嵌 `game.bin` SHA-256 校验；尚未在真机实测验收**）：
   ```powershell
-  .\.venv\Scripts\duskport.exe build-apk "<game_id>" --mode auto --build-type Debug
+  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群探索篇_ebc99779" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群探索篇_full_zh" --app-id "com.duskport.twilight_tansaku" --app-name "黄昏症候群 探索篇" --out-apk "dist\apk\黄昏症候群_探索篇_ZH_arm64.apk" --clean-staging
+  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群究明篇_5d55b8a1" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群究明篇_full_zh" --app-id "com.duskport.twilight_kyumei" --app-name "黄昏症候群 究明篇" --out-apk "dist\apk\黄昏症候群_究明篇_ZH_arm64.apk" --clean-staging
+  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群再会篇_a06871ff" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群再会篇_full_zh" --app-id "com.duskport.twilight_saikai" --app-name "黄昏症候群 再会篇" --out-apk "dist\apk\黄昏症候群_再会篇_ZH_arm64.apk" --clean-staging
   ```
+- 打包说明：`duskport build-apk` 会自动过滤掉 `PATCH_INFO.json` / `rebuild_report.json` 等研发报告，并对非 ASCII 单轨 `.bin/.cue` 在 staging 时规范化为纯 ASCII `game.bin`（硬链接原镜像）与 `game.cue`（规避 AAPT2/ZipFlinger 中文 ZIP 条目名缺失 UTF-8 标志位问题）。
+- APK 只读审计：使用 `build-tools/34.0.0/apksigner.bat verify --verbose`、`aapt2.exe dump badging` 及 Python `zipfile` 流式校验双 `.so` ELF 头、`ZIP_STORED(0)` 与 `game.bin` SHA-256。
 
 ### 9. 每次改动后的本地 Git 提交与 GitHub 公共仓库推送
 - 前置条件：确认远程 `origin` 已绑定为您的 GitHub 公共仓库且本机认证有效。

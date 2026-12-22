@@ -54,13 +54,55 @@ def collect_payload_files(source_dir: Path, engine: EngineType) -> list[tuple[Pa
     return [(p, p.relative_to(source_dir)) for p in all_files]
 
 
+def _is_safe_ascii_name(name: str) -> bool:
+    return name.isascii() and not any(ch in name for ch in (" ", "(", ")"))
+
+
+def _normalize_cue_content(cue_text: str, bin_filename: str) -> str:
+    """将 CUE 清单中的 FILE "..." BINARY 引用替换为指定 ASCII 文件名，完整保留 TRACK/INDEX 行。"""
+    pattern = re.compile(r'^(\s*FILE\s+)"[^"]+"(\s+.*)$', re.IGNORECASE)
+    lines = cue_text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    out_lines: list[str] = []
+    replaced = False
+    for line in lines:
+        if not replaced:
+            m = pattern.match(line)
+            if m:
+                out_lines.append(f'{m.group(1)}"{bin_filename}"{m.group(2)}')
+                replaced = True
+                continue
+        out_lines.append(line)
+    return "\n".join(out_lines) + "\n"
+
+
 def copy_payload_tree(source_dir: Path, target_dir: Path, engine: EngineType) -> int:
-    """清理目标目录并同步负载文件，返回总字节数。"""
+    """清理目标目录并同步负载文件，返回总字节数。
+
+    对于 PS1 单轨 .bin + .cue，若文件名含非 ASCII 字符、空格或括号，
+    自动规范化为 game.bin（硬链接，零改动字节守恒）与 game.cue（重写 FILE 引用），
+    规避 AAPT2/ZipFlinger 写入中文 ZIP 条目名时缺失 UTF-8 flag 位 (0x800) 导致的乱码问题。
+    """
     if target_dir.exists():
         shutil.rmtree(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
+    items = collect_payload_files(source_dir, engine)
+
+    if engine == EngineType.PS1:
+        bins = [(s, r) for s, r in items if s.suffix.lower() == ".bin"]
+        cues = [(s, r) for s, r in items if s.suffix.lower() == ".cue"]
+        if len(bins) == 1 and len(cues) == 1 and len(items) == 2:
+            bin_src, bin_rel = bins[0]
+            cue_src, cue_rel = cues[0]
+            if not _is_safe_ascii_name(bin_rel.name) or not _is_safe_ascii_name(cue_rel.name):
+                link_or_copy_file(bin_src, target_dir / "game.bin")
+                cue_text = cue_src.read_text(encoding="utf-8", errors="replace")
+                normalized_cue = _normalize_cue_content(cue_text, "game.bin")
+                cue_dst = target_dir / "game.cue"
+                cue_dst.write_text(normalized_cue, encoding="utf-8", newline="\n")
+                return bin_src.stat().st_size + cue_dst.stat().st_size
+
     total = 0
-    for src, rel in collect_payload_files(source_dir, engine):
+    for src, rel in items:
         link_or_copy_file(src, target_dir / rel)
         total += src.stat().st_size
     return total

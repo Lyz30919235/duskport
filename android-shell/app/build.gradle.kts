@@ -8,7 +8,7 @@ plugins {
 val duskProps = Properties().apply {
     val file = project.file("duskport.properties")
     if (file.exists()) {
-        file.inputStream().use { load(it) }
+        file.bufferedReader(Charsets.UTF_8).use { load(it) }
     }
 }
 
@@ -17,6 +17,11 @@ val appName = duskProps.getProperty("duskport.appName", "DuskPort")
 val appVerCode = duskProps.getProperty("duskport.versionCode", "1").toIntOrNull() ?: 1
 val appVerName = duskProps.getProperty("duskport.versionName", "1.0.0")
 val targetAbi = duskProps.getProperty("duskport.abi", "arm64-v8a")
+
+val keystorePath = duskProps.getProperty("duskport.keystorePath", "").trim()
+val keystorePass = duskProps.getProperty("duskport.keystorePass", "")
+val keyAliasProp = duskProps.getProperty("duskport.keyAlias", "")
+val keyPassProp = duskProps.getProperty("duskport.keyPass", "")
 
 android {
     namespace = "com.duskport.shell"
@@ -32,6 +37,27 @@ android {
 
         ndk {
             abiFilters.add(targetAbi)
+        }
+    }
+
+    androidResources {
+        noCompress += listOf("bin", "cue", "img", "chd", "pbp", "iso")
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    signingConfigs {
+        if (keystorePath.isNotEmpty() && file(keystorePath).exists()) {
+            create("duskRelease") {
+                storeFile = file(keystorePath)
+                storePassword = keystorePass
+                keyAlias = keyAliasProp
+                keyPassword = keyPassProp
+            }
         }
     }
 
@@ -92,6 +118,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("duskRelease")
         }
     }
 }

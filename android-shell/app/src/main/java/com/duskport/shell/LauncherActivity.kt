@@ -1,29 +1,47 @@
 package com.duskport.shell
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
 /**
- * DuskPort 双模式启动引导 Activity：
- * - standalone 模式：释放 assets/game 至私有目录并启动自编译原生运行时底座。
+ * DuskPort 双模式启动与 PS1 原生运行 Activity：
+ * - standalone 模式：首启带进度条释放 assets/game 至私有目录（二次启动秒开），
+ *   PS1 引擎直接启动 GLSurfaceView + AudioTrack + 多点触控虚拟手柄 + 记忆卡/即时存档。
  * - external 模式：通过 Android SAF 选择外置数据包目录，校验 manifest.sha256.json 后挂载运行。
  */
 class LauncherActivity : AppCompatActivity() {
 
+    private lateinit var rootLayout: FrameLayout
+    private lateinit var statusPanel: LinearLayout
     private lateinit var statusText: TextView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var touchOverlay: TouchOverlayView
+
+    private var ps1SurfaceView: Ps1SurfaceView? = null
+    private var ps1Controller: Ps1RuntimeController? = null
+    private var opacityLevel = 1 // 0=低, 1=中, 2=高
 
     private val pickDatapackLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -39,52 +57,260 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemBars()
 
-        val root = FrameLayout(this)
-        val panel = LinearLayout(this).apply {
+        rootLayout = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+
+        if (BuildConfig.DUSK_ENGINE == "ps1") {
+            val surface = Ps1SurfaceView(this)
+            ps1SurfaceView = surface
+            rootLayout.addView(
+                surface,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
+            setBackgroundColor(Color.argb(220, 12, 12, 18))
+            setPadding(64, 48, 64, 48)
         }
+
+        val titleText = TextView(this).apply {
+            text = getString(R.string.app_name)
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 18)
+        }
+        statusPanel.addView(titleText)
 
         statusText = TextView(this).apply {
             text = "正在初始化 DuskPort (${BuildConfig.DUSK_ENGINE} / ${BuildConfig.DUSK_PACK_MODE})…"
-            textSize = 16f
+            textSize = 15f
+            setTextColor(Color.rgb(220, 224, 232))
+            gravity = Gravity.CENTER
         }
-        panel.addView(statusText)
+        statusPanel.addView(statusText)
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            visibility = View.GONE
+            val lp = LinearLayout.LayoutParams(
+                (resources.displayMetrics.widthPixels * 0.55f).toInt().coerceAtLeast(360),
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 24
+            }
+            layoutParams = lp
+        }
+        statusPanel.addView(progressBar)
+
+        rootLayout.addView(
+            statusPanel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        touchOverlay = TouchOverlayView(this).apply {
+            visibility = if (BuildConfig.DUSK_ENGINE == "ps1") View.GONE else View.VISIBLE
+            actionListener = object : TouchOverlayView.OverlayActionListener {
+                override fun onInputMaskChanged(mask: Int) {
+                    ps1Controller?.setInputMask(mask)
+                }
+
+                override fun onOpenMenu() {
+                    showPs1Menu()
+                }
+            }
+        }
+        rootLayout.addView(
+            touchOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        setContentView(rootLayout)
 
         if (BuildConfig.DUSK_PACK_MODE == "external") {
             val pickBtn = Button(this).apply {
                 text = getString(R.string.pick_datapack_btn)
                 setOnClickListener { pickDatapackLauncher.launch(null) }
             }
-            panel.addView(pickBtn)
+            statusPanel.addView(pickBtn)
             statusText.text = getString(R.string.pick_datapack_hint)
         } else {
-            val gameDir = File(filesDir, "game")
-            statusText.text = "正在准备内置游戏数据…"
-            Thread {
-                val ok = GameBootstrap.unpackAssetsIfNeeded(this, "game", gameDir)
-                runOnUiThread {
-                    if (ok) {
-                        launchEngine(gameDir)
-                    } else {
-                        statusText.text = "内置游戏资源释放失败，请检查 standalone/assets/game。"
+            prepareStandaloneGame()
+        }
+    }
+
+    private fun prepareStandaloneGame() {
+        val gameDir = File(filesDir, "game")
+        statusText.text = "正在检查内置游戏资源…"
+        progressBar.visibility = View.VISIBLE
+        progressBar.isIndeterminate = false
+
+        Thread({
+            var lastUiMs = 0L
+            val result = GameBootstrap.unpackAssetsWithProgress(
+                context = this,
+                assetDir = "game",
+                targetDir = gameDir,
+                versionCode = BuildConfig.VERSION_CODE,
+            ) { copied, total, name ->
+                val now = System.currentTimeMillis()
+                if (now - lastUiMs >= 80L || (total > 0 && copied >= total)) {
+                    lastUiMs = now
+                    runOnUiThread {
+                        if (total > 0) {
+                            val pct = ((copied * 1000L) / total).toInt().coerceIn(0, 1000)
+                            val copiedMb = copied / (1024.0 * 1024.0)
+                            val totalMb = total / (1024.0 * 1024.0)
+                            progressBar.progress = pct
+                            statusText.text = String.format(
+                                "首次启动正在释放游戏镜像：%.1f / %.1f MB (%.0f%%)\n%s",
+                                copiedMb, totalMb, pct / 10.0, name
+                            )
+                        } else {
+                            statusText.text = "正在释放：$name"
+                        }
                     }
                 }
-            }.start()
+            }
+
+            runOnUiThread {
+                progressBar.visibility = View.GONE
+                if (result.ok) {
+                    launchEngine(gameDir)
+                } else {
+                    statusText.text = result.errorMessage.ifBlank {
+                        "内置游戏资源释放失败，请检查 standalone/assets/game。"
+                    }
+                }
+            }
+        }, "DuskUnpackAssets").start()
+    }
+
+    private fun launchEngine(gameDir: File) {
+        if (BuildConfig.DUSK_ENGINE == "ps1") {
+            val launchFile = GameBootstrap.findPs1LaunchFile(gameDir)
+            if (launchFile == null) {
+                statusText.text = "未在 ${gameDir.absolutePath} 中找到 .cue/.bin 游戏镜像。"
+                return
+            }
+            val surface = ps1SurfaceView ?: return
+            val controller = Ps1RuntimeController(
+                context = this,
+                surfaceView = surface,
+                onStatus = { msg ->
+                    runOnUiThread {
+                        if (msg.isEmpty()) {
+                            statusPanel.visibility = View.GONE
+                            touchOverlay.visibility = View.VISIBLE
+                        } else {
+                            statusPanel.visibility = View.VISIBLE
+                            statusText.text = msg
+                        }
+                    }
+                },
+                onFatalError = { err ->
+                    runOnUiThread {
+                        statusPanel.visibility = View.VISIBLE
+                        touchOverlay.visibility = View.GONE
+                        statusText.text = err
+                    }
+                },
+            )
+            ps1Controller = controller
+            controller.start(launchFile)
+            return
         }
 
-        root.addView(panel)
-        root.addView(TouchOverlayView(this))
-        setContentView(root)
+        val loaded = GameBootstrap.tryLoadRuntimeLibrary(BuildConfig.DUSK_NATIVE_LIB)
+        statusText.text = if (loaded) {
+            "运行时 lib${BuildConfig.DUSK_NATIVE_LIB}.so 已加载，游戏目录：${gameDir.absolutePath}"
+        } else {
+            "游戏数据已就绪（${gameDir.absolutePath}）。尚未内置 lib${BuildConfig.DUSK_NATIVE_LIB}.so，请先执行云端/本地 NDK 编译底座。"
+        }
+    }
+
+    private fun showPs1Menu() {
+        val ctrl = ps1Controller ?: return
+        val opacityLabels = arrayOf("低", "中", "高")
+        val muteLabel = if (ctrl.isMuted()) "取消静音" else "静音"
+        val visLabel = if (touchOverlay.isControlsVisible()) "隐藏虚拟手柄" else "显示虚拟手柄"
+        val items = arrayOf(
+            "即时存档（槽位 1）",
+            "即时存档（槽位 2）",
+            "即时存档（槽位 3）",
+            "即时读档（槽位 1）",
+            "即时读档（槽位 2）",
+            "即时读档（槽位 3）",
+            "立即保存记忆卡 (.srm)",
+            "手柄透明度：${opacityLabels[opacityLevel]}（点击切换）",
+            visLabel,
+            muteLabel,
+            "重启游戏",
+        )
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.app_name))
+            .setItems(items) { _, which ->
+                when (which) {
+                    0, 1, 2 -> {
+                        val slot = which + 1
+                        val ok = ctrl.saveState(slot)
+                        toast(if (ok) "已保存即时存档槽 $slot" else "即时存档失败")
+                    }
+                    3, 4, 5 -> {
+                        val slot = which - 2
+                        val ok = ctrl.loadState(slot)
+                        toast(if (ok) "已读取即时存档槽 $slot" else "槽 $slot 暂无存档或读取失败")
+                    }
+                    6 -> {
+                        val ok = ctrl.flushSaveRam()
+                        toast(if (ok) "记忆卡已保存" else "当前暂无可写入记忆卡数据")
+                    }
+                    7 -> {
+                        opacityLevel = (opacityLevel + 1) % 3
+                        val a = when (opacityLevel) {
+                            0 -> 0.28f
+                            1 -> 0.55f
+                            else -> 0.85f
+                        }
+                        touchOverlay.setControlsOpacity(a)
+                    }
+                    8 -> touchOverlay.setControlsVisible(!touchOverlay.isControlsVisible())
+                    9 -> {
+                        val muted = ctrl.toggleMute()
+                        toast(if (muted) "已静音" else "已恢复声音")
+                    }
+                    10 -> {
+                        ctrl.resetGame()
+                        toast("已重启游戏")
+                    }
+                }
+            }
+            .setNegativeButton("继续游戏", null)
+            .show()
     }
 
     private fun verifyAndMountExternalPack(treeUri: Uri) {
         val docRoot = DocumentFile.fromTreeUri(this, treeUri)
         val manifestDoc = docRoot?.findFile("manifest.sha256.json")
         if (manifestDoc == null) {
-            Toast.makeText(this, "所选目录缺少 manifest.sha256.json", Toast.LENGTH_LONG).show()
+            toast("所选目录缺少 manifest.sha256.json")
             return
         }
 
@@ -113,7 +339,7 @@ class LauncherActivity : AppCompatActivity() {
 
             runOnUiThread {
                 if (ok) {
-                    statusText.text = "数据包校验通过，已就绪（请连接已编译的原生运行时 Activity）。"
+                    statusText.text = "数据包校验通过，已就绪。"
                     GameBootstrap.tryLoadRuntimeLibrary(BuildConfig.DUSK_NATIVE_LIB)
                 } else {
                     statusText.text = "数据包 SHA-256 校验失败，请重新同步完整文件。"
@@ -143,12 +369,71 @@ class LauncherActivity : AppCompatActivity() {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun launchEngine(gameDir: File) {
-        val loaded = GameBootstrap.tryLoadRuntimeLibrary(BuildConfig.DUSK_NATIVE_LIB)
-        statusText.text = if (loaded) {
-            "运行时 lib${BuildConfig.DUSK_NATIVE_LIB}.so 已加载，游戏目录：${gameDir.absolutePath}"
-        } else {
-            "游戏数据已就绪（${gameDir.absolutePath}）。尚未内置 lib${BuildConfig.DUSK_NATIVE_LIB}.so，请先执行云端/本地 NDK 编译底座。"
+    private fun mapKeyEventToPadBit(keyCode: Int): Int = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP -> LibretroPad.UP
+        KeyEvent.KEYCODE_DPAD_DOWN -> LibretroPad.DOWN
+        KeyEvent.KEYCODE_DPAD_LEFT -> LibretroPad.LEFT
+        KeyEvent.KEYCODE_DPAD_RIGHT -> LibretroPad.RIGHT
+        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_Z -> LibretroPad.CROSS
+        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_X -> LibretroPad.CIRCLE
+        KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_A -> LibretroPad.SQUARE
+        KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_S -> LibretroPad.TRIANGLE
+        KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_Q -> LibretroPad.L1
+        KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_W -> LibretroPad.R1
+        KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ENTER -> LibretroPad.START
+        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_SPACE -> LibretroPad.SELECT
+        else -> 0
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val bit = mapKeyEventToPadBit(keyCode)
+        if (bit != 0 && ps1Controller != null) {
+            ps1Controller?.updateKeyBit(bit, true)
+            return true
         }
+        if (keyCode == KeyEvent.KEYCODE_BACK && ps1Controller != null) {
+            showPs1Menu()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        val bit = mapKeyEventToPadBit(keyCode)
+        if (bit != 0 && ps1Controller != null) {
+            ps1Controller?.updateKeyBit(bit, false)
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hideSystemBars()
+        ps1SurfaceView?.onResume()
+        ps1Controller?.resume()
+    }
+
+    override fun onPause() {
+        ps1Controller?.pause()
+        ps1SurfaceView?.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        ps1Controller?.stop()
+        ps1SurfaceView?.releaseGl()
+        super.onDestroy()
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 }

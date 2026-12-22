@@ -1,4 +1,4 @@
-"""Android 原生运行时底座（krkrsdl2 / ONScripter-Jh `.so`）就绪检测与管理。"""
+"""Android 原生运行时底座（krkrsdl2 / ONScripter-Jh / PCSX-ReARMed + JNI 桥接 `.so`）就绪检测与管理。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,15 @@ RUNTIME_SO_MAP: dict[EngineType, str] = {
     EngineType.KIRIKIRI2: "libkrkrsdl2.so",
     EngineType.NSCRIPTER: "libonscripter.so",
     EngineType.PS1: "libpcsx_rearmed_libretro_android.so",
+}
+
+RUNTIME_REQUIRED_SOS: dict[EngineType, tuple[str, ...]] = {
+    EngineType.KIRIKIRI2: ("libkrkrsdl2.so",),
+    EngineType.NSCRIPTER: ("libonscripter.so",),
+    EngineType.PS1: (
+        "libpcsx_rearmed_libretro_android.so",
+        "libduskport_libretro_bridge.so",
+    ),
 }
 
 
@@ -24,19 +33,29 @@ class RuntimeManager:
             return None
         return self.prebuilt_dir / engine.value / abi / so_name
 
+    def expected_so_paths(self, engine: EngineType, abi: str = "arm64-v8a") -> list[Path]:
+        names = RUNTIME_REQUIRED_SOS.get(engine, ())
+        return [self.prebuilt_dir / engine.value / abi / name for name in names]
+
+    def missing_sos(self, engine: EngineType, abi: str = "arm64-v8a") -> list[str]:
+        return [p.name for p in self.expected_so_paths(engine, abi) if not p.is_file()]
+
     def is_runtime_ready(self, engine: EngineType, abi: str = "arm64-v8a") -> bool:
-        path = self.expected_so_path(engine, abi)
-        return path is not None and path.is_file()
+        paths = self.expected_so_paths(engine, abi)
+        return bool(paths) and all(p.is_file() for p in paths)
 
     def status_report(self, abi: str = "arm64-v8a") -> dict[str, dict[str, object]]:
         report: dict[str, dict[str, object]] = {}
-        for eng, so_name in RUNTIME_SO_MAP.items():
-            path = self.expected_so_path(eng, abi)
-            assert path is not None
+        for eng, names in RUNTIME_REQUIRED_SOS.items():
+            paths = self.expected_so_paths(eng, abi)
+            missing = [p.name for p in paths if not p.is_file()]
+            primary = paths[0]
             report[eng.value] = {
-                "so_name": so_name,
+                "so_name": names[0],
+                "required_sos": list(names),
+                "missing_sos": missing,
                 "abi": abi,
-                "path": str(path),
-                "ready": path.is_file(),
+                "path": str(primary),
+                "ready": not missing,
             }
         return report

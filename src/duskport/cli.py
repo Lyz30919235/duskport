@@ -67,7 +67,11 @@ def cmd_doctor(cfg: AppConfig, _args: argparse.Namespace) -> int:
     print("-" * 48)
     rt = RuntimeManager(cfg.android_shell_path)
     for eng, info in rt.status_report(cfg.android.default_abi).items():
-        flag = "已就绪" if info["ready"] else "待编译"
+        if info["ready"]:
+            flag = "已就绪"
+        else:
+            missing = info.get("missing_sos") or []
+            flag = f"待编译（缺: {', '.join(missing)}）" if missing else "待编译"
         print(f"  底座 [{eng:<9}] {info['so_name']} ({info['abi']}): {flag}")
     return 0
 
@@ -248,7 +252,10 @@ def cmd_pack(cfg: AppConfig, args: argparse.Namespace) -> int:
 def cmd_build_apk(cfg: AppConfig, args: argparse.Namespace) -> int:
     catalog = GameCatalog(cfg.catalog_db_path)
     rec = _require_game(catalog, args.game_id)
-    packed_dir = cfg.game_work_dir(rec.game_id) / "packed"
+    packed_dir = Path(args.source_dir).resolve() if args.source_dir else (cfg.game_work_dir(rec.game_id) / "packed")
+    if not packed_dir.is_dir():
+        raise SystemExit(f"错误：未找到待打包资源目录：{packed_dir}")
+
     packager = AndroidPackager(
         dist_dir=cfg.dist_path,
         standalone_max_mb=cfg.android.standalone_max_mb,
@@ -259,11 +266,23 @@ def cmd_build_apk(cfg: AppConfig, args: argparse.Namespace) -> int:
         record=rec,
         packed_dir=packed_dir,
         requested_mode=BuildMode(args.mode),
+        app_name=args.app_name,
+        application_id=args.app_id,
+        version_code=args.version_code,
+        version_name=args.version_name,
+        skip_staging_copy=bool(args.source_dir),
     )
     driver = GradleDriver(cfg.android_shell_path, android_home=cfg.android_home)
-    props = driver.write_properties(spec)
-    print(f"已判定打包模式：{spec.pack_mode}（阈值 {cfg.android.standalone_max_mb} MB）")
-    print(f"包名：{spec.application_id} | Gradle 配置：{props}")
+    props = driver.write_properties(
+        spec,
+        keystore_path=args.keystore or "",
+        store_pass=args.store_pass or "",
+        key_alias=args.key_alias or "",
+        key_pass=args.key_pass or "",
+        sync_assets=bool(args.prepare_only),
+    )
+    print(f"已判定打包模式：{spec.pack_mode}（体积 {spec.total_size_bytes:,} B，阈值 {cfg.android.standalone_max_mb} MB）")
+    print(f"包名：{spec.application_id} | 应用名：{spec.app_name} | Gradle 配置：{props}")
     if spec.datapack_manifest:
         print(f"分离数据包校验清单：{spec.datapack_manifest}")
 
@@ -272,9 +291,19 @@ def cmd_build_apk(cfg: AppConfig, args: argparse.Namespace) -> int:
         return 0
 
     try:
-        out_apk_dir = driver.assemble(spec, build_type=args.build_type)
+        out_apk = Path(args.out_apk).resolve() if args.out_apk else None
+        result_path = driver.assemble(
+            spec,
+            build_type=args.build_type,
+            out_apk=out_apk,
+            clean_staging=bool(args.clean_staging),
+            keystore_path=args.keystore or "",
+            store_pass=args.store_pass or "",
+            key_alias=args.key_alias or "",
+            key_pass=args.key_pass or "",
+        )
         catalog.update_game(rec.game_id, status=GameStatus.APK_BUILT)
-        print(f"APK 构建完成：{out_apk_dir}")
+        print(f"APK 构建完成：{result_path}")
         return 0
     except GradleBuildError as exc:
         catalog.update_game(rec.game_id, status=GameStatus.APK_PREPARED)
@@ -457,6 +486,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_apk.add_argument("game_id")
     p_apk.add_argument("--mode", choices=["auto", "standalone", "external"], default="auto")
     p_apk.add_argument("--build-type", choices=["Debug", "Release"], default="Debug")
+    p_apk.add_argument("--source-dir", default=None, help="自定义已回封游戏目录（如 dist/<game>_full_zh）")
+    p_apk.add_argument("--app-id", default=None, help="覆盖 Android applicationId")
+    p_apk.add_argument("--app-name", default=None, help="覆盖 Android 应用显示名称")
+    p_apk.add_argument("--version-code", type=int, default=1, help="Android versionCode")
+    p_apk.add_argument("--version-name", default="1.0.0", help="Android versionName")
+    p_apk.add_argument("--out-apk", default=None, help="构建完成后输出 APK 的目标路径")
+    p_apk.add_argument("--clean-staging", action="store_true", help="构建完成后清理 standalone/assets/game 临时目录")
+    p_apk.add_argument("--keystore", default=None, help="可选 Release 签名密钥库路径")
+    p_apk.add_argument("--store-pass", default=None, help="密钥库密码")
+    p_apk.add_argument("--key-alias", default=None, help="签名密钥别名")
+    p_apk.add_argument("--key-pass", default=None, help="签名密钥密码")
     p_apk.add_argument("--prepare-only", action="store_true", help="仅生成资源与 Gradle 配置")
     p_apk.set_defaults(func=cmd_build_apk)
 

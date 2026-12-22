@@ -1,20 +1,33 @@
 name: Build Android VN Runtimes
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "android-shell/native/**"
+      - "android-shell/scripts/build_runtimes.sh"
+      - ".github/workflows/build-android-runtimes.yml"
   workflow_dispatch:
     inputs:
       engine:
         description: "选择要编译的运行时底座 (all / kirikiri2 / nscripter / ps1)"
         required: true
-        default: "all"
+        default: "ps1"
       abi:
         description: "目标 ABI"
         required: true
         default: "arm64-v8a"
 
+permissions:
+  contents: write
+
 jobs:
   build-runtimes:
     runs-on: ubuntu-latest
+    env:
+      TARGET_ENGINE: ${{ github.event.inputs.engine || 'ps1' }}
+      TARGET_ABI: ${{ github.event.inputs.abi || 'arm64-v8a' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,7 +39,7 @@ jobs:
           java-version: "17"
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake zip file
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
@@ -39,11 +52,33 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           chmod +x android-shell/scripts/build_runtimes.sh
-          ./android-shell/scripts/build_runtimes.sh "${{ github.event.inputs.engine }}" "${{ github.event.inputs.abi }}"
+          ./android-shell/scripts/build_runtimes.sh "$TARGET_ENGINE" "$TARGET_ABI"
 
-      - name: Upload prebuilt jniLibs
+      - name: Upload prebuilt jniLibs artifact
         uses: actions/upload-artifact@v4
         with:
-          name: duskport-prebuilt-jniLibs-${{ github.event.inputs.abi }}
+          name: duskport-prebuilt-jniLibs-${{ env.TARGET_ABI }}
           path: android-shell/prebuilt_jniLibs/
-          if-no-files-found: warn
+          if-no-files-found: error
+
+      - name: Publish PS1 runtime prerelease archive
+        if: env.TARGET_ENGINE == 'ps1' || env.TARGET_ENGINE == 'all'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="runtime-ps1-${TARGET_ABI}"
+          ZIP_NAME="duskport-ps1-${TARGET_ABI}-so.zip"
+          PS1_DIR="android-shell/prebuilt_jniLibs/ps1/${TARGET_ABI}"
+          test -s "$PS1_DIR/libpcsx_rearmed_libretro_android.so"
+          test -s "$PS1_DIR/libduskport_libretro_bridge.so"
+          test -s "$PS1_DIR/SHA256SUMS.txt"
+          (cd "$PS1_DIR" && zip -9 "$GITHUB_WORKSPACE/$ZIP_NAME" libpcsx_rearmed_libretro_android.so libduskport_libretro_bridge.so SHA256SUMS.txt)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP_NAME" --clobber
+          else
+            gh release create "$TAG" "$ZIP_NAME" \
+              --prerelease \
+              --title "DuskPort PS1 Runtime (${TARGET_ABI})" \
+              --notes "由 GitHub Actions 从开源仓库 libretro/pcsx_rearmed 与本仓库 android-shell/native/ps1_bridge 编译生成，不含任何商业游戏数据。"
+          fi

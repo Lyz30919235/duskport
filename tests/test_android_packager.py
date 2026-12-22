@@ -1,4 +1,4 @@
-"""Android 双模式体积路由、分离包 SHA-256 校验清单与 Gradle 属性生成测试。"""
+"""Android 双模式体积路由、分离包 SHA-256 校验清单、PS1 大镜像过滤与 Gradle 配置测试。"""
 
 from __future__ import annotations
 
@@ -6,15 +6,16 @@ import json
 from pathlib import Path
 
 from duskport.android.gradle_driver import GradleDriver
-from duskport.android.packager import AndroidPackager
+from duskport.android.packager import AndroidPackager, collect_payload_files
+from duskport.android.runtime_manager import RuntimeManager
 from duskport.ingest.catalog import compute_file_sha256
 from duskport.models import EngineType, GameRecord
 
 
-def _make_record(game_id: str, engine: EngineType = EngineType.KIRIKIRI2) -> GameRecord:
+def _make_record(game_id: str, engine: EngineType = EngineType.KIRIKIRI2, title: str = "月色黄昏") -> GameRecord:
     return GameRecord(
         game_id=game_id,
-        title="月色黄昏",
+        title=title,
         source_path="demo.zip",
         install_dir="demo",
         sha256="a" * 64,
@@ -63,3 +64,72 @@ def test_external_routing_and_manifest_hashes(tmp_path: Path) -> None:
     assert manifest["file_count"] == 1
     assert manifest["files"][0]["path"] == "voice.xp3"
     assert manifest["files"][0]["sha256"] == compute_file_sha256(sample_file)
+
+
+def test_ps1_standalone_filters_reports_and_custom_metadata(tmp_path: Path) -> None:
+    disc_dir = tmp_path / "twilight_full_zh"
+    disc_dir.mkdir()
+    (disc_dir / "game.bin").write_bytes(b"BIN_IMAGE_BYTES")
+    (disc_dir / "game.cue").write_text('FILE "game.bin" BINARY\n', encoding="utf-8")
+    (disc_dir / "PATCH_INFO.json").write_text("{}", encoding="utf-8")
+    (disc_dir / "rebuild_report.json").write_text("{}", encoding="utf-8")
+
+    selected = [rel.name for _src, rel in collect_payload_files(disc_dir, EngineType.PS1)]
+    assert selected == ["game.bin", "game.cue"]
+
+    packager = AndroidPackager(dist_dir=tmp_path / "dist", standalone_max_mb=1536)
+    spec = packager.stage(
+        _make_record("twilight_001", EngineType.PS1, title="旧标题"),
+        disc_dir,
+        app_name="黄昏症候群 探索篇",
+        application_id="com.duskport.twilight_tansaku",
+        version_code=2,
+        version_name="1.2.0",
+    )
+    assert spec.pack_mode == "standalone"
+    assert spec.application_id == "com.duskport.twilight_tansaku"
+    assert spec.app_name == "黄昏症候群 探索篇"
+    assert Path(spec.payload_dir, "game.bin").is_file()
+    assert Path(spec.payload_dir, "game.cue").is_file()
+    assert not Path(spec.payload_dir, "PATCH_INFO.json").exists()
+    assert not Path(spec.payload_dir, "rebuild_report.json").exists()
+
+    shell_dir = tmp_path / "shell"
+    driver = GradleDriver(shell_dir)
+    props = driver.write_properties(spec)
+    text = props.read_text(encoding="utf-8")
+    assert "duskport.engine=ps1" in text
+    assert "duskport.appName=黄昏症候群 探索篇" in text
+    assert "duskport.applicationId=com.duskport.twilight_tansaku" in text
+    assert "duskport.versionCode=2" in text
+    assert "duskport.versionName=1.2.0" in text
+    assert driver.gradle_task_name(spec, "Debug") == "assemblePs1StandaloneDebug"
+    assert driver.gradle_task_name(spec, "Release") == "assemblePs1StandaloneRelease"
+
+    staged_dir = shell_dir / "app" / "src" / "standalone" / "assets" / "game"
+    assert (staged_dir / "game.bin").is_file()
+    assert not (staged_dir / "rebuild_report.json").exists()
+    driver.clean_staging_assets()
+    assert not staged_dir.exists()
+
+
+def test_runtime_manager_requires_both_ps1_sos(tmp_path: Path) -> None:
+    rt = RuntimeManager(tmp_path)
+    ps1_dir = tmp_path / "prebuilt_jniLibs" / "ps1" / "arm64-v8a"
+    ps1_dir.mkdir(parents=True)
+
+    assert not rt.is_runtime_ready(EngineType.PS1, "arm64-v8a")
+    assert rt.missing_sos(EngineType.PS1, "arm64-v8a") == [
+        "libpcsx_rearmed_libretro_android.so",
+        "libduskport_libretro_bridge.so",
+    ]
+
+    (ps1_dir / "libpcsx_rearmed_libretro_android.so").write_bytes(b"core")
+    assert not rt.is_runtime_ready(EngineType.PS1, "arm64-v8a")
+    assert rt.missing_sos(EngineType.PS1, "arm64-v8a") == ["libduskport_libretro_bridge.so"]
+
+    (ps1_dir / "libduskport_libretro_bridge.so").write_bytes(b"bridge")
+    assert rt.is_runtime_ready(EngineType.PS1, "arm64-v8a")
+    report = rt.status_report("arm64-v8a")
+    assert report["ps1"]["ready"] is True
+    assert report["ps1"]["missing_sos"] == []

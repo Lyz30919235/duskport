@@ -70,23 +70,23 @@
   $sdkRoot = "$env:LOCALAPPDATA\Android\Sdk"
   & "$sdkRoot\cmdline-tools\latest\bin\android.exe" --no-metrics --sdk="$sdkRoot" sdk install "platforms/android-34" "build-tools/34.0.0" "platform-tools"
   ```
-- 云端 CI 构建（`android-shell/native/**`、`build_runtimes.sh` 或工作流变更推送 `main` 时自动触发 `ps1/arm64-v8a`，也可手动 `workflow_dispatch`）：
-  - Run `50962662017` 已全绿并发布公开 prerelease `runtime-ps1-arm64-v8a`（含 `libpcsx_rearmed_libretro_android.so`、`libduskport_libretro_bridge.so` 与 `SHA256SUMS.txt`），下载校验后解压至 `android-shell/prebuilt_jniLibs/ps1/arm64-v8a/`。
+- 云端 CI 构建（`android-shell/native/**`、`build_runtimes.sh` 或工作流变更推送 `main` 时自动触发 `ps1/arm64-v8a` 与主机 C++ `test_delta_host` 自测，也可手动 `workflow_dispatch`）：
+  - Run `51031293366` 已全绿并发布公开 prerelease `runtime-ps1-arm64-v8a`（含 `libpcsx_rearmed_libretro_android.so`、`libduskport_libretro_bridge.so` 与 `SHA256SUMS.txt`），下载校验后解压至 `android-shell/prebuilt_jniLibs/ps1/arm64-v8a/`。
 - `android-shell/` 已内置 Gradle 8.9 Wrapper（`gradlew` / `gradlew.bat` / `gradle/wrapper/`），无需系统全局安装 Gradle。
 
-### 8. Android APK 预备与真实构建（含 PS1 三部曲独立 APK）
+### 8. Android APK 预备与真实构建（含 PS1 三部曲双语独立 APK v1.1.0）
 - 仅预备配置（已在合成测试与 CLI E2E 验证）：
   ```powershell
   .\.venv\Scripts\duskport.exe build-apk "<game_id>" --mode auto --prepare-only
   ```
-- 真实构建 PS1 `standalone` 独立 APK（**已于 `2026-12-22` 在本机完成三部曲构建、v2 签名、ELF64 AArch64、`ZIP_STORED` 与内嵌 `game.bin` SHA-256 校验；尚未在真机实测验收**）：
+- 真实构建 PS1 `standalone` 双语独立 APK（内置 0.6~1.4 MB `jp_delta.dpd` 差分补丁与 1:1 原作风格设置界面；**已于 `2026-12-22` 完成三部曲 v1.1.0 构建、v2 签名、ELF64 AArch64、`ZIP_STORED` 与双语双 SHA-256 校验；尚未在真机实测验收**）：
   ```powershell
-  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群探索篇_ebc99779" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群探索篇_full_zh" --app-id "com.duskport.twilight_tansaku" --app-name "黄昏症候群 探索篇" --out-apk "dist\apk\黄昏症候群_探索篇_ZH_arm64.apk" --clean-staging
-  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群究明篇_5d55b8a1" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群究明篇_full_zh" --app-id "com.duskport.twilight_kyumei" --app-name "黄昏症候群 究明篇" --out-apk "dist\apk\黄昏症候群_究明篇_ZH_arm64.apk" --clean-staging
-  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群再会篇_a06871ff" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群再会篇_full_zh" --app-id "com.duskport.twilight_saikai" --app-name "黄昏症候群 再会篇" --out-apk "dist\apk\黄昏症候群_再会篇_ZH_arm64.apk" --clean-staging
+  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群探索篇_ebc99779" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群探索篇_full_zh" --jp-source-bin "workspace\games\黄昏症候群探索篇_ebc99779\raw\黄昏症候群 探索篇 (Japan).bin" --ui-theme twilight_human --app-id "com.duskport.twilight_tansaku" --app-name "黄昏症候群 探索篇" --version-code 2 --version-name "1.1.0" --out-apk "dist\apk\黄昏症候群_探索篇_ZH_arm64.apk" --clean-staging
+  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群究明篇_5d55b8a1" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群究明篇_full_zh" --jp-source-bin "workspace\games\黄昏症候群究明篇_5d55b8a1\raw\黄昏症候群 究明篇 (Japan).bin" --ui-theme twilight_human --app-id "com.duskport.twilight_kyumei" --app-name "黄昏症候群 究明篇" --version-code 2 --version-name "1.1.0" --out-apk "dist\apk\黄昏症候群_究明篇_ZH_arm64.apk" --clean-staging
+  .\.venv\Scripts\duskport.exe build-apk "黄昏症候群再会篇_a06871ff" --mode standalone --build-type Debug --source-dir "dist\黄昏症候群再会篇_full_zh" --jp-source-bin "workspace\games\黄昏症候群再会篇_a06871ff\raw\黄昏症候群 再会篇 (Japan).bin" --ui-theme twilight_spike --app-id "com.duskport.twilight_saikai" --app-name "黄昏症候群 再会篇" --version-code 2 --version-name "1.1.0" --out-apk "dist\apk\黄昏症候群_再会篇_ZH_arm64.apk" --clean-staging
   ```
-- 打包说明：`duskport build-apk` 会自动过滤掉 `PATCH_INFO.json` / `rebuild_report.json` 等研发报告，并对非 ASCII 单轨 `.bin/.cue` 在 staging 时规范化为纯 ASCII `game.bin`（硬链接原镜像）与 `game.cue`（规避 AAPT2/ZipFlinger 中文 ZIP 条目名缺失 UTF-8 标志位问题）。
-- APK 只读审计：使用 `build-tools/34.0.0/apksigner.bat verify --verbose`、`aapt2.exe dump badging` 及 Python `zipfile` 流式校验双 `.so` ELF 头、`ZIP_STORED(0)` 与 `game.bin` SHA-256。
+- 打包说明：`duskport build-apk` 会自动过滤研发报告、规范化非 ASCII 单轨 `.bin/.cue` 为 `game.bin` / `game.cue`，并在提供 `--jp-source-bin` 时复用或生成 `jp_delta.dpd`（每次强制校验 100% 还原 SHA-256 匹配原版日文盘）。
+- APK 只读审计：使用 `build-tools/34.0.0/apksigner.bat verify --verbose`、`aapt2.exe dump badging` 及 Python `zipfile` 流式校验双 `.so` ELF 头、`ZIP_STORED(0)`、`game.bin` 与 `jp_delta.dpd` SHA-256。
 
 ### 9. 每次改动后的本地 Git 提交与 GitHub 公共仓库推送
 - 前置条件：确认远程 `origin` 已绑定为您的 GitHub 公共仓库且本机认证有效。

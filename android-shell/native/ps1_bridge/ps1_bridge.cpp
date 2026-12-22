@@ -28,6 +28,8 @@
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
+void init_dusk_vfs_interface(retro_vfs_interface* iface);
+
 namespace {
 
 constexpr size_t kAudioRingSamples = 65536; // stereo int16 samples (32768 frames)
@@ -116,8 +118,6 @@ struct BridgeState {
 };
 
 BridgeState g_state;
-
-void init_dusk_vfs_interface(retro_vfs_interface* iface);
 
 void set_last_error(const std::string& msg) {
     g_state.last_error = msg;
@@ -288,7 +288,7 @@ bool environment_cb(unsigned cmd, void* data) {
                 nullptr, nullptr, nullptr, nullptr, nullptr,
                 nullptr, nullptr, nullptr, nullptr
             };
-            init_dusk_vfs_interface(&s_vfs_iface);
+            ::init_dusk_vfs_interface(&s_vfs_iface);
             info->required_interface_version = 3;
             info->iface = &s_vfs_iface;
             return true;

@@ -61,7 +61,14 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           chmod +x android-shell/scripts/build_runtimes.sh
-          ./android-shell/scripts/build_runtimes.sh "$TARGET_ENGINE" "$TARGET_ABI"
+          ./android-shell/scripts/build_runtimes.sh "$TARGET_ENGINE" "$TARGET_ABI" 2>&1 | tee /tmp/build_runtimes.log
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-failure
+          path: /tmp/build_runtimes.log
 
       - name: Upload prebuilt jniLibs artifact
         uses: actions/upload-artifact@v4

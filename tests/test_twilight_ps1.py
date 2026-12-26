@@ -166,3 +166,89 @@ def test_twilight_script_extract_and_chinese_rebuild(tmp_path: Path) -> None:
         12, 0x8408, 13,
         0x8600, 0x8A00, 0xFFFF,
     ]
+
+
+def test_twilight_script_0x8900_narration_and_0x8200_choices(tmp_path: Path) -> None:
+    # 1) 0x8900 旁白 + 纯空格前置 [8900] 0x0000 [8301] + [8900][8D02] 不吞掉对话
+    seg0_words = [
+        0xD901, 0x8900,
+        0x0000, 0x0004, 0x0005, 0x8100, 0x8500, 0x0000, 0x0006, 0x8408, 0x0007,
+        0x8600, 0x843C, 0x0000, 0x0008, 0x0009,  # 翻页后无 0x8900 续页旁白
+        0x8600, 0x8A00,
+        0x8900, 0x0000, 0x8301, 0x0004, 0x0005,  # 纯空格填充不误抽
+        0x8300, 0x8600, 0x8A00,
+        0x8900, 0x8D02, 0x0006, 0x0007,          # 0x8900 紧跟 0x8D02 不吞对话
+        0x8600, 0x8A00, 0xFFFF,
+    ]
+    # 2) [9800][8200] 选项 + [A800] 结尾，以及正文中穿插 [8302] 强调与 [8202] 变色
+    seg1_words = [
+        0x9702,
+        0x9800, 0x8200, 0x000A, 0x0004, 0x0005, 0xA800,
+        0x9801, 0x8200, 0x000A, 0x0006, 0x0007, 0xA800,
+        0x8D03, 0x0004, 0x8302, 0x0005, 0x8300, 0x8202, 0x0008, 0x8200, 0x0009,
+        0x8600, 0x8A00, 0xFFFF,
+    ]
+    chunk_path = tmp_path / "r010_test.bin"
+    chunk_path.write_bytes(
+        human_compress_all(
+            [
+                struct.pack(f"<{len(seg0_words)}H", *seg0_words),
+                struct.pack(f"<{len(seg1_words)}H", *seg1_words),
+            ]
+        )
+    )
+
+    jp_tbl = {0: "　", 4: "あ", 5: "い", 6: "う", 7: "え", 8: "お", 9: "か", 10: "「"}
+    ir = extract_twilight_ir(chunk_path, jp_tbl, glyph_count=100, rel_label="cap5")
+    assert [(ln.kind, ln.speaker, ln.src, ln.meta["start_op"]) for ln in ir] == [
+        ("narration", "", "　あい[nl][ctrl:8500]　う[ctrl:8408]え", "0x8900"),
+        ("narration", "", "[ctrl:843C]　おか", "0x8600"),
+        ("narration", "", "あい", "0x8301"),
+        ("dialogue", "speaker_02", "うえ", "0x8D02"),
+        ("choice", "", "「あい", "0x8200"),
+        ("choice", "", "「うえ", "0x8200"),
+        ("dialogue", "speaker_03", "あ", "0x8D03"),
+        ("narration", "", "い", "0x8302"),
+        ("narration", "", "お", "0x8202"),
+        ("narration", "", "か", "0x8200"),
+    ]
+
+    # 回写验证所有控制码与段结构 100% 往返无损
+    c2i = {"　": 0, "甲": 20, "乙": 21, "丙": 22, "丁": 23, "戊": 24, "己": 25, "「": 10}
+    dsts = [
+        "　甲乙[nl][ctrl:8500]　丙[ctrl:8408]丁",
+        "[ctrl:843C]　戊己",
+        "甲乙",
+        "丙丁",
+        "「甲乙",
+        "「丙丁",
+        "甲",
+        "乙",
+        "戊",
+        "己",
+    ]
+    for ln, d in zip(ir, dsts):
+        ln.dst = d
+
+    rebuilt_path = tmp_path / "r010_zh.bin"
+    assert rebuild_twilight_chunk(chunk_path, ir, c2i, glyph_count=100, out_path=rebuilt_path) == len(ir)
+    re_segs = human_decompress_all(rebuilt_path.read_bytes())
+    re0 = list(struct.unpack(f"<{len(re_segs[0]) // 2}H", re_segs[0]))
+    re1 = list(struct.unpack(f"<{len(re_segs[1]) // 2}H", re_segs[1]))
+    assert re0 == [
+        0xD901, 0x8900,
+        0, 20, 21, 0x8100, 0x8500, 0, 22, 0x8408, 23,
+        0x8600, 0x843C, 0, 24, 25,
+        0x8600, 0x8A00,
+        0x8900, 0x0000, 0x8301, 20, 21,
+        0x8300, 0x8600, 0x8A00,
+        0x8900, 0x8D02, 22, 23,
+        0x8600, 0x8A00, 0xFFFF,
+    ]
+    assert re1 == [
+        0x9702,
+        0x9800, 0x8200, 10, 20, 21, 0xA800,
+        0x9801, 0x8200, 10, 22, 23, 0xA800,
+        0x8D03, 20, 0x8302, 21, 0x8300, 0x8202, 24, 0x8200, 25,
+        0x8600, 0x8A00, 0xFFFF,
+    ]

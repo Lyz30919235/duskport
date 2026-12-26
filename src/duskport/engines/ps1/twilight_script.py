@@ -11,9 +11,10 @@ from duskport.models import DuskIRLine
 from .human_lz import human_compress_all, human_decompress_all
 from .kfont import GLYPH_BYTES, KFontBank, render_cjk_glyph_4bpp
 
-# 控制码分类（基于实证 K0LINK/chunk_013.bin 字节码流）
-_CTRL_TEXT_START_HI = {0x83, 0x8D}
-_CTRL_TEXT_END_HI = {0x86, 0x8A, 0xFF}
+# 控制码分类（基于实证《探索篇》10 块与《究明篇》13 块字节码流）
+_CTRL_TEXT_START_HI = {0x82, 0x83, 0x89, 0x8D}
+_CTRL_TEXT_PAGE_BREAK_HI = {0x86}
+_CTRL_TEXT_END_HI = {0x8A, 0xA8, 0xFF}
 _CTRL_NEWLINE = 0x8100
 _CTRL_TOKEN_RE = re.compile(r"(\[nl\]|\[ctrl:([0-9A-Fa-f]{4})\])")
 
@@ -332,7 +333,14 @@ def _encode_words(words: list[int]) -> bytes:
 
 
 def parse_twilight_chunk(chunk_path: Path, glyph_count: int) -> list[dict[str, object]]:
-    """解析剧本 chunk 内的全部段，精确分离控制指令与文本 Span。"""
+    """解析剧本 chunk 内的全部段，精确分离控制指令与文本 Span。
+
+    状态机支持：
+    - `0x8Dxx` 带说话人对话、`0x8900` 无说话人旁白、`0x82xx` 选项/变色、`0x83xx` 速度/强调；
+    - `0x86xx` 翻页清屏后保持文本窗开启，覆盖无 `0x8900` 前导的续页旁白；
+    - `0x8Axx` / `0xA8xx` / `0xFFxx` 硬关闭文本窗、选项结束或段结束；
+    - 在文本区内再次遇到起点控制码时先 flush 再切新跨度，避免吞掉后续正文。
+    """
     raw_segs = human_decompress_all(chunk_path.read_bytes())
     parsed_segs: list[dict[str, object]] = []
 
@@ -342,17 +350,22 @@ def parse_twilight_chunk(chunk_path: Path, glyph_count: int) -> list[dict[str, o
         i = 0
         n = len(words)
         in_text = False
+        start_op = 0
+        prev_ctrl = 0
         speaker_id = ""
         text_start_idx = -1
         text_words: list[int] = []
 
         def _flush_text() -> None:
             nonlocal text_words, text_start_idx
-            if text_words and any(w < glyph_count for w in text_words):
+            # 排除仅含全角空格 (0x0000) 与控制码的纯排版填充（如 [8900]　[8301]）
+            if text_words and any(0 < w < glyph_count for w in text_words):
                 tokens.append(
                     {
                         "type": "text",
                         "speaker": speaker_id,
+                        "start_op": start_op,
+                        "prev_ctrl": prev_ctrl,
                         "start_word": text_start_idx,
                         "words": text_words,
                     }
@@ -369,21 +382,42 @@ def parse_twilight_chunk(chunk_path: Path, glyph_count: int) -> list[dict[str, o
             if not in_text:
                 if hi in _CTRL_TEXT_START_HI:
                     in_text = True
-                    if hi == 0x8D:
-                        speaker_id = f"speaker_{w & 0xFF:02d}"
-                    else:
-                        speaker_id = ""
-                    tokens.append({"type": "ctrl", "words": [w]})
+                    start_op = w
+                    speaker_id = f"speaker_{w & 0xFF:02d}" if hi == 0x8D else ""
                 else:
-                    tokens.append({"type": "ctrl", "words": [w]})
+                    prev_ctrl = w
+                tokens.append({"type": "ctrl", "words": [w]})
                 i += 1
                 continue
 
-            # 处于文本区内
+            # 处于文本区内：硬结束码（关窗 / 选项结束 / 段结束）
             if hi in _CTRL_TEXT_END_HI:
                 _flush_text()
                 in_text = False
+                start_op = 0
                 speaker_id = ""
+                prev_ctrl = w
+                tokens.append({"type": "ctrl", "words": [w]})
+                i += 1
+                continue
+
+            # 翻页清屏但保持文本窗开启（覆盖续页旁白）
+            if hi in _CTRL_TEXT_PAGE_BREAK_HI:
+                _flush_text()
+                in_text = True
+                start_op = w
+                speaker_id = ""
+                prev_ctrl = w
+                tokens.append({"type": "ctrl", "words": [w]})
+                i += 1
+                continue
+
+            # 文本区内遇到新的起点控制码（如 0x8900 -> 0x8D02、0x8302 强调、0x8202 变色）
+            if hi in _CTRL_TEXT_START_HI:
+                _flush_text()
+                in_text = True
+                start_op = w
+                speaker_id = f"speaker_{w & 0xFF:02d}" if hi == 0x8D else ""
                 tokens.append({"type": "ctrl", "words": [w]})
                 i += 1
                 continue
@@ -405,6 +439,9 @@ def parse_twilight_chunk(chunk_path: Path, glyph_count: int) -> list[dict[str, o
             # 遇到其他未知高字节控制码时先结束当前文本段并原样保留控制码
             _flush_text()
             in_text = False
+            start_op = 0
+            speaker_id = ""
+            prev_ctrl = w
             tokens.append({"type": "ctrl", "words": [w]})
             i += 1
 
@@ -499,16 +536,29 @@ def extract_twilight_ir(
                 use_cap0_kanji=use_cap0_kanji,
             )
             speaker = str(tok.get("speaker") or "")
+            start_op = int(tok.get("start_op", 0))
+            prev_ctrl = int(tok.get("prev_ctrl", 0))
+            if speaker:
+                kind = "dialogue"
+            elif start_op == 0x8200 and (prev_ctrl >> 8) == 0x98:
+                kind = "choice"
+            else:
+                kind = "narration"
             seq += 1
             lines.append(
                 DuskIRLine(
                     id=f"{rel_label}:seg{seg_idx:03d}:t{t_idx:02d}",
                     file=rel_label,
                     line_no=seq,
-                    kind="dialogue" if speaker else "narration",
+                    kind=kind,
                     speaker=speaker,
                     src=text,
-                    meta={"seg_idx": seg_idx, "text_idx": t_idx},
+                    meta={
+                        "seg_idx": seg_idx,
+                        "text_idx": t_idx,
+                        "start_word": int(tok["start_word"]),
+                        "start_op": f"0x{start_op:04X}",
+                    },
                 )
             )
             t_idx += 1

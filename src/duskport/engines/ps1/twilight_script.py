@@ -57,19 +57,19 @@ TWILIGHT_CAP0_EXTRA_MAP: dict[int, str] = {
 TWILIGHT_CAP0_KANJI_BASE_SCRIPT_ID = 0x10C
 TWILIGHT_CAP0_KANJI_BASE_KFONT_SLOT = 0x10E
 
-# 由 6 个 CAP*.EXE 的 slot_table = (0, 3, 1, 5, 2, 7) 实证的完整章节与剧本块映射
+# 由 6 个 CAP*.EXE 的 slot_table = (0, 3, 1, 5, 2, 7) 与 SsVabOpenHead(0x80031000) 实证的完整章节与剧本块映射
 TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
     "cap0": {
         "exe": "CAP0.EXE",
         "kfont_slot": 0,
-        "max_sectors": 52,
+        "max_sectors": 45,
         "cdb": "DAT/CAP0/K0LINK.CDB",
         "scripts": ["DAT/CAP0/K0LINK.CDB/chunk_013.bin"],
     },
     "cap1": {
         "exe": "CAP1.EXE",
         "kfont_slot": 3,
-        "max_sectors": 52,
+        "max_sectors": 45,
         "cdb": "DAT/CAP1/K1LINK.CDB",
         "scripts": [
             "DAT/CAP1/K1LINK.CDB/chunk_018.bin",
@@ -79,7 +79,7 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
     "cap2": {
         "exe": "CAP2.EXE",
         "kfont_slot": 1,
-        "max_sectors": 52,
+        "max_sectors": 45,
         "cdb": "DAT/CAP2/K2LINK.CDB",
         "scripts": [
             "DAT/CAP2/K2LINK.CDB/chunk_007.bin",
@@ -89,7 +89,7 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
     "cap3": {
         "exe": "CAP3.EXE",
         "kfont_slot": 5,
-        "max_sectors": 52,
+        "max_sectors": 45,
         "cdb": "DAT/CAP3/K3LINK.CDB",
         "scripts": [
             "DAT/CAP3/K3LINK.CDB/chunk_000.bin",
@@ -99,7 +99,7 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
     "cap4": {
         "exe": "CAP4.EXE",
         "kfont_slot": 2,
-        "max_sectors": 52,
+        "max_sectors": 45,
         "cdb": "DAT/CAP4/W4LINK.CDB",
         "scripts": [
             "DAT/CAP4/W4LINK.CDB/chunk_000.bin",
@@ -109,18 +109,18 @@ TWILIGHT_EXPLORATION_CHAPTERS: dict[str, dict[str, object]] = {
     "capx": {
         "exe": "CAPX.EXE",
         "kfont_slot": 7,
-        "max_sectors": 52,
+        "max_sectors": 45,
         "cdb": "DAT/CAPX/WXLINK.CDB",
         "scripts": ["DAT/CAPX/WXLINK.CDB/chunk_000.bin"],
     },
 }
 
-# 《黄昏症候群究明篇》7 章实证映射（slot_table = (2,3,0,5,6,4,7,0)，基于 CAP5..CAPH.EXE 反汇编）
+# 《黄昏症候群究明篇》7 章实证映射（slot_table = (2,3,0,5,6,4,7,0) 与各自 SsVabOpenHead .VH 缓冲硬上限）
 TWILIGHT_KYUMEI_CHAPTERS: dict[str, dict[str, object]] = {
     "cap5": {
         "exe": "CAP5.EXE",
         "kfont_slot": 2,
-        "max_sectors": 52,
+        "max_sectors": 45,
         "cdb": "DAT/CAP5/W5LINK.CDB",
         "scripts": [
             "DAT/CAP5/W5LINK.CDB/chunk_000.bin",
@@ -130,7 +130,7 @@ TWILIGHT_KYUMEI_CHAPTERS: dict[str, dict[str, object]] = {
     "cap6": {
         "exe": "CAP6.EXE",
         "kfont_slot": 3,
-        "max_sectors": 52,
+        "max_sectors": 43,
         "cdb": "DAT/CAP6/W6LINK.CDB",
         "scripts": [
             "DAT/CAP6/W6LINK.CDB/chunk_000.bin",
@@ -140,7 +140,7 @@ TWILIGHT_KYUMEI_CHAPTERS: dict[str, dict[str, object]] = {
     "cap7": {
         "exe": "CAP7.EXE",
         "kfont_slot": 0,
-        "max_sectors": 53,
+        "max_sectors": 45,
         "cdb": "DAT/CAP7/H7LINK.CDB",
         "scripts": [
             "DAT/CAP7/H7LINK.CDB/chunk_001.bin",
@@ -150,7 +150,7 @@ TWILIGHT_KYUMEI_CHAPTERS: dict[str, dict[str, object]] = {
     "cap8": {
         "exe": "CAP8.EXE",
         "kfont_slot": 5,
-        "max_sectors": 52,
+        "max_sectors": 41,
         "cdb": "DAT/CAP8/K8LINK.CDB",
         "scripts": [
             "DAT/CAP8/K8LINK.CDB/chunk_008.bin",
@@ -160,7 +160,7 @@ TWILIGHT_KYUMEI_CHAPTERS: dict[str, dict[str, object]] = {
     "cap9": {
         "exe": "CAP9.EXE",
         "kfont_slot": 6,
-        "max_sectors": 52,
+        "max_sectors": 45,
         "cdb": "DAT/CAP9/K9LINK.CDB",
         "scripts": [
             "DAT/CAP9/K9LINK.CDB/chunk_008.bin",
@@ -170,7 +170,7 @@ TWILIGHT_KYUMEI_CHAPTERS: dict[str, dict[str, object]] = {
     "capa": {
         "exe": "CAPA.EXE",
         "kfont_slot": 4,
-        "max_sectors": 53,
+        "max_sectors": 40,
         "cdb": "DAT/CAPA/KALINK.CDB",
         "scripts": [
             "DAT/CAPA/KALINK.CDB/chunk_008.bin",
@@ -180,7 +180,7 @@ TWILIGHT_KYUMEI_CHAPTERS: dict[str, dict[str, object]] = {
     "caph": {
         "exe": "CAPH.EXE",
         "kfont_slot": 7,
-        "max_sectors": 53,
+        "max_sectors": 19,
         "cdb": "DAT/CAPH/YHLINK.CDB",
         "scripts": ["DAT/CAPH/YHLINK.CDB/chunk_001.bin"],
     },

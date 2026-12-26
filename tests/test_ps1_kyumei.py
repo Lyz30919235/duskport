@@ -9,13 +9,17 @@ import pytest
 
 from duskport.engines.ps1.exe_font_table import (
     DEFAULT_KFONT_RAM_ADDR,
+    DEFAULT_SCRIPT_RAM_ADDR,
     EXE_HEADER_SIZE,
     ExeFontTableError,
     build_kfont_with_embedded_table,
     check_bad_lz_opcodes,
     parse_exe_font_table,
     patch_exe_font_table,
+    patch_exe_script_pointer_tables,
     read_font_table_at_refs,
+    scan_compressed_segment_offsets,
+    verify_exe_script_pointer_tables,
 )
 from duskport.engines.ps1.human_lz import human_compress_all, human_decompress
 from duskport.engines.ps1.kfont import (
@@ -23,6 +27,7 @@ from duskport.engines.ps1.kfont import (
     export_sheet_png,
     load_kfont_chunk,
     render_cjk_glyph_4bpp_drop_shadow,
+    render_cjk_glyph_4bpp_mono,
     save_kfont_chunk,
 )
 from duskport.engines.ps1.twilight_script import (
@@ -180,7 +185,18 @@ def test_build_kfont_with_embedded_table_roundtrip_and_zero_bad_ops() -> None:
 
 
 def test_kyumei_chapters_constant_complete() -> None:
-    assert set(TWILIGHT_KYUMEI_CHAPTERS.keys()) == {"cap5", "cap6", "cap7", "cap8", "cap9", "capa", "caph"}
+    expected_limits = {
+        "cap5": 45,
+        "cap6": 43,
+        "cap7": 45,
+        "cap8": 41,
+        "cap9": 45,
+        "capa": 40,
+        "caph": 19,
+    }
+    assert set(TWILIGHT_KYUMEI_CHAPTERS.keys()) == set(expected_limits.keys())
+    for ch, limit in expected_limits.items():
+        assert TWILIGHT_KYUMEI_CHAPTERS[ch]["max_sectors"] == limit
     total_scripts = sum(len(v["scripts"]) for v in TWILIGHT_KYUMEI_CHAPTERS.values())
     assert total_scripts == 13
 
@@ -189,7 +205,7 @@ def test_exploration_chapters_constant_complete() -> None:
     assert set(TWILIGHT_EXPLORATION_CHAPTERS.keys()) == {"cap0", "cap1", "cap2", "cap3", "cap4", "capx"}
     for info in TWILIGHT_EXPLORATION_CHAPTERS.values():
         assert {"exe", "kfont_slot", "max_sectors", "cdb", "scripts"}.issubset(info.keys())
-        assert info["max_sectors"] == 52
+        assert info["max_sectors"] == 45
     total_scripts = sum(len(v["scripts"]) for v in TWILIGHT_EXPLORATION_CHAPTERS.values())
     assert total_scripts == 10
 
@@ -259,3 +275,92 @@ def test_drop_shadow_glyph_renderer_and_tier4_fallback() -> None:
     # 仅含前景(0)、投影(6)与透明背景(4)
     assert vals.issubset({0, 4, 6})
     assert 0 in vals and 6 in vals
+
+
+def test_mono_glyph_renderer_and_6tier_fallback() -> None:
+    zh_font = Path(r"C:\Windows\Fonts\msyh.ttc")
+    if not zh_font.is_file():
+        pytest.skip("本机无 msyh.ttc 字体")
+
+    g = render_cjk_glyph_4bpp_mono("黄", zh_font, font_size=12)
+    assert len(g) == GLYPH_BYTES
+    vals = {b & 0x0F for b in g} | {(b >> 4) & 0x0F for b in g}
+    assert vals == {0, 4}
+
+    clut = b"\x00\x00" * 176
+    orig = {i: (b"\x44" * GLYPH_BYTES, 14) for i in range(6)}
+    blob, _tbl, ch2sid, stats = build_kfont_with_embedded_table(
+        clut=clut,
+        orig_glyphs_by_sid=orig,
+        used_chars=list("黄昏症候群测试"),
+        zh_font_path=zh_font,
+        max_sectors=45,
+        prefix_slot_count=6,
+        keep_prefix_sids={0, 1},
+        orig_entry_count=20,
+    )
+    assert stats["fits"] is True
+    assert stats["sectors"] <= 45
+    assert ch2sid["黄"] == 6
+    assert check_bad_lz_opcodes(blob, stop_at_table_off=int(stats["lz_bytes"])) == 0
+
+
+def test_patch_and_verify_exe_script_pointer_tables_cross_chunk() -> None:
+    # 构造两个合成剧本块 A（8 段）与 B（7 段），使用不同字节模式确保压缩偏移互不相同
+    segs_a_orig = [bytes((j * 37 + i * 13) & 0xFF for j in range(11 + i * 4)) for i in range(8)]
+    segs_b_orig = [bytes((j * 53 + i * 29 + 7) & 0xFF for j in range(15 + i * 6)) for i in range(7)]
+    # 重编后各段长度变化导致所有压缩偏移漂移
+    segs_a_new = [bytes((j * 41 + i * 17) & 0xFF for j in range(19 + i * 5)) for i in range(8)]
+    segs_b_new = [bytes((j * 59 + i * 31 + 3) & 0xFF for j in range(12 + i * 8)) for i in range(7)]
+
+    blob_a_orig = human_compress_all(segs_a_orig, pad_sector=2048)
+    blob_b_orig = human_compress_all(segs_b_orig, pad_sector=2048)
+    blob_a_new = human_compress_all(segs_a_new, pad_sector=2048)
+    blob_b_new = human_compress_all(segs_b_new, pad_sector=2048)
+
+    offs_a_orig = scan_compressed_segment_offsets(blob_a_orig)
+    offs_b_orig = scan_compressed_segment_offsets(blob_b_orig)
+    offs_a_new = scan_compressed_segment_offsets(blob_a_new)
+    offs_b_new = scan_compressed_segment_offsets(blob_b_new)
+
+    exe = bytearray(0x2000)
+    exe[0:8] = b"PS-X EXE"
+    struct.pack_into("<IIII", exe, 0x10, 0x80035000, 0, 0x80035000, len(exe) - EXE_HEADER_SIZE)
+
+    # 子表 A：A[0..5]；紧随其后的子表 B：B[0..5], A[6], A[7], B[6]（测试跨表与乱序映射）
+    table_off = 0x1000
+    pos = table_off
+    expected_cb_flags: list[tuple[int, int]] = []
+    entries_plan: list[tuple[str, int, int, int]] = []
+    for i in range(6):
+        entries_plan.append(("A", i, 0x80050000 + i * 4, 0x1D1 + i))
+    for i in range(6):
+        entries_plan.append(("B", i, 0x80060000 + i * 4, 0x2D1 + i))
+    # 跨块引用 A 的第 6/7 段（其原偏移与 B 不同）
+    entries_plan.append(("A", 6, 0x80051000, 0x3D1))
+    entries_plan.append(("A", 7, 0x80051004, 0x3D2))
+    entries_plan.append(("B", 6, 0x80061000, 0x3D3))
+
+    for lbl, seg_i, cb, fl in entries_plan:
+        orig_o = offs_a_orig[seg_i] if lbl == "A" else offs_b_orig[seg_i]
+        struct.pack_into("<III", exe, pos, DEFAULT_SCRIPT_RAM_ADDR + orig_o, cb, fl)
+        expected_cb_flags.append((cb, fl))
+        pos += 12
+    struct.pack_into("<III", exe, pos, 0xFFFFFFFF, 0, 0)
+
+    patched, rep = patch_exe_script_pointer_tables(
+        bytes(exe),
+        [("A", offs_a_orig, offs_a_new), ("B", offs_b_orig, offs_b_new)],
+    )
+    assert len(patched) == len(exe)
+    assert rep["total_patched_entries"] == len(entries_plan)
+    assert rep["hits_by_label"] == {"A": 8, "B": 7}
+
+    # 校验 callback_va 与 flags 逐字节无改动，且所有新指针指向新剧本块合法段起点
+    for idx, (cb, fl) in enumerate(expected_cb_flags):
+        _p, actual_cb, actual_fl = struct.unpack_from("<III", patched, table_off + idx * 12)
+        assert (actual_cb, actual_fl) == (cb, fl)
+    verified = verify_exe_script_pointer_tables(
+        patched, {"A": blob_a_new, "B": blob_b_new}, rep["sites"]
+    )
+    assert verified == len(entries_plan)

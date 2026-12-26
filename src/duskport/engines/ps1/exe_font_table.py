@@ -17,9 +17,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .human_lz import human_compress, human_decompress
-from .kfont import GLYPH_BYTES, render_cjk_glyph_4bpp, render_cjk_glyph_4bpp_drop_shadow
+from .kfont import (
+    GLYPH_BYTES,
+    render_cjk_glyph_4bpp,
+    render_cjk_glyph_4bpp_drop_shadow,
+    render_cjk_glyph_4bpp_mono,
+)
 
 DEFAULT_KFONT_RAM_ADDR = 0x8001A200
+DEFAULT_SCRIPT_RAM_ADDR = 0x801F0000
+MAX_SCRIPT_CHUNK_SECTORS = 28
 EXE_HEADER_SIZE = 0x800
 
 
@@ -272,23 +279,26 @@ def build_kfont_with_embedded_table(
     orig_glyphs_by_sid: dict[int, tuple[bytes, int]],
     used_chars: list[str],
     zh_font_path: Path,
-    max_sectors: int = 52,
+    max_sectors: int = 45,
     prefix_slot_count: int = 0xDC,
     keep_prefix_sids: set[int] | None = None,
     orig_entry_count: int = 798,
     base_ram_addr: int = DEFAULT_KFONT_RAM_ADDR,
     font_size: int = 14,
     pad_sector: int = 2048,
+    fallback_mono_font_path: Path | None = None,
 ) -> tuple[bytes, bytes, dict[str, int], dict[str, object]]:
     """构建带严格扇区上限的中文 KFONT 压缩块与 `FontEntry[N]` 表。
 
     - 完整保留 `script_id` `0..prefix_slot_count-1` 区间（避开引擎 `0xBC/0xBD/0xBE` 等硬编码分支）；
     - 中文字符与标点按序分配在 `script_id >= prefix_slot_count`；
-    - 四层压缩策略自动尝试至总体积（含尾嵌 `FontEntry` 表，若 `new_count > orig_entry_count`）`<= max_sectors` 扇区：
+    - 六层压缩策略自动尝试至总体积（含尾嵌 `FontEntry` 表，若 `new_count > orig_entry_count`）`<= max_sectors` 扇区：
       1. `aa_full_prefix`：抗锯齿中文点阵 + 保留全部前缀字模；
       2. `crisp_full_prefix`：3 色锐利中文点阵 + 保留全部前缀字模；
       3. `crisp_dedup_kana`：3 色锐利中文点阵 + 未保留假名槽位复指空白字模；
-      4. `drop_shadow_dedup_kana`：1-bit 锐利白字 + 右/下 1px 黑投影 + 未保留假名槽位复指空白字模。
+      4. `drop_shadow_dedup_kana`：1-bit 锐利白字 + 右/下 1px 黑投影 + 未保留假名槽位复指空白字模；
+      5. `mono_14_dedup_kana`：1-bit 2 色纯白点阵（14px，无投影）+ 未保留假名槽位复指空白字模；
+      6. `mono_12_dedup_kana`：1-bit 2 色纯白点阵（12px，优先 `simsun.ttc`）+ 未保留假名槽位复指空白字模。
     - 返回 `(kfont_blob, table_bytes, char_to_sid, stats)`。
     """
     blank_glyph = b"\x44" * GLYPH_BYTES
@@ -306,15 +316,25 @@ def build_kfont_with_embedded_table(
     total_entries = prefix_slot_count + len(dedup_chars)
     needs_embed = total_entries > orig_entry_count
 
+    default_simsun = Path(r"C:\Windows\Fonts\simsun.ttc")
+    if fallback_mono_font_path is not None and fallback_mono_font_path.is_file():
+        mono_fallback_font = fallback_mono_font_path
+    elif default_simsun.is_file():
+        mono_fallback_font = default_simsun
+    else:
+        mono_fallback_font = zh_font_path
+
     attempts = [
-        ("aa_full_prefix", "aa", False),
-        ("crisp_full_prefix", "crisp", False),
-        ("crisp_dedup_kana", "crisp", True),
-        ("drop_shadow_dedup_kana", "drop_shadow", True),
+        ("aa_full_prefix", "aa", False, font_size, zh_font_path),
+        ("crisp_full_prefix", "crisp", False, font_size, zh_font_path),
+        ("crisp_dedup_kana", "crisp", True, font_size, zh_font_path),
+        ("drop_shadow_dedup_kana", "drop_shadow", True, font_size, zh_font_path),
+        ("mono_14_dedup_kana", "mono", True, font_size, zh_font_path),
+        ("mono_12_dedup_kana", "mono", True, 12, mono_fallback_font),
     ]
     best_stats: dict[str, object] = {}
 
-    for mode, render_kind, dedup_kana in attempts:
+    for mode, render_kind, dedup_kana, cur_font_size, cur_font_path in attempts:
         # 段 0：CLUT
         stream = bytearray(human_compress(clut))
         # 段 1：专用空白字模（供空白/被去重假名槽位共用）
@@ -350,11 +370,13 @@ def build_kfont_with_embedded_table(
 
         for i, ch in enumerate(dedup_chars):
             sid = prefix_slot_count + i
-            if render_kind == "drop_shadow":
-                g = render_cjk_glyph_4bpp_drop_shadow(ch, zh_font_path, font_size=font_size)
+            if render_kind == "mono":
+                g = render_cjk_glyph_4bpp_mono(ch, cur_font_path, font_size=cur_font_size)
+            elif render_kind == "drop_shadow":
+                g = render_cjk_glyph_4bpp_drop_shadow(ch, cur_font_path, font_size=cur_font_size)
             else:
                 g = render_cjk_glyph_4bpp(
-                    ch, zh_font_path, font_size=font_size, crisp=(render_kind == "crisp")
+                    ch, cur_font_path, font_size=cur_font_size, crisp=(render_kind == "crisp")
                 )
             if g in glyph_cache:
                 off = glyph_cache[g]
@@ -362,7 +384,7 @@ def build_kfont_with_embedded_table(
                 off = len(stream)
                 stream.extend(human_compress(g))
                 glyph_cache[g] = off
-            wid = 14
+            wid = cur_font_size if render_kind == "mono" and cur_font_size < 14 else 14
             font_entries.append((base_ram_addr + off, wid))
             char_to_sid[ch] = sid
 
@@ -394,8 +416,10 @@ def build_kfont_with_embedded_table(
         sectors = len(out) // pad_sector if pad_sector > 0 else (len(out) + 2047) // 2048
         stats: dict[str, object] = {
             "mode": mode,
-            "crisp": render_kind in ("crisp", "drop_shadow"),
+            "crisp": render_kind in ("crisp", "drop_shadow", "mono"),
             "render_kind": render_kind,
+            "font_size": cur_font_size,
+            "font_name": cur_font_path.name,
             "dedup_kana": dedup_kana,
             "trimmed_prefix_slots": trimmed,
             "unique_cjk_chars": len(dedup_chars),
@@ -469,3 +493,218 @@ def patch_exe_font_table(
     if len(out) != len(exe_bytes):
         raise ExeFontTableError("EXE 文件长度发生意外变化！")
     return bytes(out)
+
+
+def scan_compressed_segment_offsets(chunk_bytes: bytes) -> list[int]:
+    """剥离末尾扇区零填充，连续解压 Human LZ 段并返回各段压缩起始字节偏移。"""
+    nz_len = len(chunk_bytes.rstrip(b"\x00"))
+    offs: list[int] = []
+    pos = 0
+    while pos < nz_len:
+        offs.append(pos)
+        _, pos = human_decompress(chunk_bytes, pos)
+    return offs
+
+
+def patch_exe_script_pointer_tables(
+    exe_bytes: bytes,
+    script_offset_maps: list[tuple[str, list[int], list[int]]],
+    base_ram_addr: int = DEFAULT_SCRIPT_RAM_ADDR,
+    allow_unreferenced_labels: set[str] | None = None,
+) -> tuple[bytes, dict[str, object]]:
+    """同步 PS-X EXE `.data` 段内 12 字节/项的 `ScriptSegEntry` 静态剧本段指针表。
+
+    实证结构（《探索篇》CAP0..CAPX 与《究明篇》CAP5..CAPH）：
+    - 每项 12 字节：`<III` = `(comp_ram_ptr, callback_va, flags)`，
+      其中 `comp_ram_ptr = base_ram_addr + 剧本块内压缩字节偏移`（`base_ram_addr = 0x801F0000`）。
+    - 支持多表相邻与跨表引用（例如 CAP1 `chunk_020` 尾部 13 项紧接在 `chunk_018` 表后、
+      CAP3 `chunk_000` 尾部 2 项跨指进 `chunk_001` 表中）：
+      严格按 `old_ptr -> (matched_label, seg_idx) -> base_ram_addr + new_offs[matched_label][seg_idx]` 重映射，
+      `callback_va` 与 `flags` 逐字节原样保留。
+    """
+    if exe_bytes[:8] != b"PS-X EXE":
+        raise ExeFontTableError("输入文件不是合法 PS-X EXE。")
+    if not script_offset_maps:
+        raise ExeFontTableError("script_offset_maps 不能为空。")
+
+    allow_unref = allow_unreferenced_labels or set()
+    by_label_orig: dict[str, list[int]] = {}
+    by_label_new: dict[str, list[int]] = {}
+    by_label_off_to_idx: dict[str, dict[int, int]] = {}
+
+    for label, orig_offs, new_offs in script_offset_maps:
+        if len(orig_offs) != len(new_offs):
+            raise ExeFontTableError(
+                f"剧本段数量不一致 ({label}): orig={len(orig_offs)} != new={len(new_offs)}"
+            )
+        if not orig_offs:
+            raise ExeFontTableError(f"剧本段偏移列表为空 ({label})")
+        by_label_orig[label] = orig_offs
+        by_label_new[label] = new_offs
+        by_label_off_to_idx[label] = {off: idx for idx, off in enumerate(orig_offs)}
+
+    # 1. 在 EXE 中定位所有等于 base_ram_addr 且后续连续步长差值匹配某块 orig_offs 的子表起点
+    n = len(exe_bytes)
+    needle = struct.pack("<I", base_ram_addr)
+    subtable_starts: dict[int, str] = {}  # file_off -> primary_label
+    search_pos = EXE_HEADER_SIZE
+    while True:
+        pos = exe_bytes.find(needle, search_pos)
+        if pos == -1:
+            break
+        search_pos = pos + 4
+        if pos % 4 != 0 or pos + 12 > n:
+            continue
+        # 按步长 12 字节核对前缀差值匹配哪个剧本块（长度取最长的精确命中）
+        best_label: str | None = None
+        best_match = 0
+        for label, orig_offs in by_label_orig.items():
+            check_cnt = min(6, len(orig_offs))
+            if pos + check_cnt * 12 > n:
+                continue
+            ok = True
+            for k in range(check_cnt):
+                ptr_k = struct.unpack_from("<I", exe_bytes, pos + k * 12)[0]
+                if ptr_k != base_ram_addr + orig_offs[k]:
+                    ok = False
+                    break
+            if not ok:
+                continue
+            matched = check_cnt
+            while matched < len(orig_offs) and pos + matched * 12 + 4 <= n:
+                ptr_k = struct.unpack_from("<I", exe_bytes, pos + matched * 12)[0]
+                if ptr_k == base_ram_addr + orig_offs[matched]:
+                    matched += 1
+                else:
+                    break
+            if matched > best_match:
+                best_match = matched
+                best_label = label
+        if best_label is not None:
+            subtable_starts[pos] = best_label
+
+    if not subtable_starts:
+        raise ExeFontTableError("未能在 EXE 中找到任何匹配的 ScriptSegEntry 静态剧本指针表。")
+
+    # 2. 按表起始顺序扫描并覆写 12 字节条目中的 comp_ram_ptr
+    out = bytearray(exe_bytes)
+    max_ptr_exclusive = base_ram_addr + 0xE800  # 0x801FE800 解压台词缓冲起点
+    patched_sites: list[dict[str, object]] = []
+    hits_by_label: dict[str, int] = {label: 0 for label, _, _ in script_offset_maps}
+    table_ranges: list[dict[str, object]] = []
+    visited_offs: set[int] = set()
+
+    for start_off in sorted(subtable_starts):
+        if start_off in visited_offs:
+            continue
+        cur_label = subtable_starts[start_off]
+        pos = start_off
+        entry_cnt = 0
+        while pos + 12 <= n:
+            if pos != start_off and pos in subtable_starts:
+                cur_label = subtable_starts[pos]
+            old_ptr = struct.unpack_from("<I", exe_bytes, pos)[0]
+            if not (base_ram_addr <= old_ptr < max_ptr_exclusive):
+                break
+            rel_off = old_ptr - base_ram_addr
+
+            # 优先匹配当前主表所属剧本块；未命中时允许跨块查同章另一剧本块（CAP1/CAP3 跨表引用）
+            matched_label: str | None = None
+            seg_idx: int | None = None
+            cur_map = by_label_off_to_idx[cur_label]
+            if rel_off in cur_map:
+                matched_label = cur_label
+                seg_idx = cur_map[rel_off]
+            else:
+                for alt_label, alt_map in by_label_off_to_idx.items():
+                    if alt_label == cur_label:
+                        continue
+                    if rel_off in alt_map:
+                        matched_label = alt_label
+                        seg_idx = alt_map[rel_off]
+                        break
+
+            if matched_label is None or seg_idx is None:
+                raise ExeFontTableError(
+                    f"剧本指针表项无法在原段偏移中解析: exe_off=0x{pos:x}, "
+                    f"old_ptr=0x{old_ptr:08x}, primary={cur_label}"
+                )
+
+            new_ptr = base_ram_addr + by_label_new[matched_label][seg_idx]
+            if new_ptr >= max_ptr_exclusive:
+                raise ExeFontTableError(
+                    f"重编后剧本段指针超出 0x{max_ptr_exclusive:08x} 安全上限: "
+                    f"{matched_label}[{seg_idx}] -> 0x{new_ptr:08x}"
+                )
+            struct.pack_into("<I", out, pos, new_ptr)
+            visited_offs.add(pos)
+            hits_by_label[matched_label] += 1
+            patched_sites.append(
+                {
+                    "exe_off": pos,
+                    "label": matched_label,
+                    "seg_idx": seg_idx,
+                    "old_ptr": old_ptr,
+                    "new_ptr": new_ptr,
+                }
+            )
+            entry_cnt += 1
+            pos += 12
+
+        table_ranges.append(
+            {
+                "start_off": start_off,
+                "end_off": pos,
+                "entry_count": entry_cnt,
+                "primary_label": subtable_starts[start_off],
+            }
+        )
+
+    for label, _, _ in script_offset_maps:
+        if hits_by_label[label] == 0 and label not in allow_unref:
+            raise ExeFontTableError(f"剧本块 {label} 在 EXE 中未找到任何被引用的指针项。")
+
+    if len(out) != len(exe_bytes):
+        raise ExeFontTableError("同步剧本指针表后 EXE 文件长度发生意外变化！")
+
+    report: dict[str, object] = {
+        "total_patched_entries": len(patched_sites),
+        "hits_by_label": hits_by_label,
+        "table_ranges": table_ranges,
+        "sites": patched_sites,
+    }
+    return bytes(out), report
+
+
+def verify_exe_script_pointer_tables(
+    exe_bytes: bytes,
+    script_chunks_by_label: dict[str, bytes],
+    sites: list[dict[str, object]],
+    base_ram_addr: int = DEFAULT_SCRIPT_RAM_ADDR,
+) -> int:
+    """直接从补丁后（或最终镜像提取的）EXE 校验每个已改剧本指针均指向合法压缩段。"""
+    max_ptr_exclusive = base_ram_addr + 0xE800
+    valid_offs_by_label = {
+        label: set(scan_compressed_segment_offsets(blob))
+        for label, blob in script_chunks_by_label.items()
+    }
+    for site in sites:
+        exe_off = int(site["exe_off"])
+        label = str(site["label"])
+        expected_ptr = int(site["new_ptr"])
+        actual_ptr = struct.unpack_from("<I", exe_bytes, exe_off)[0]
+        if actual_ptr != expected_ptr:
+            raise ExeFontTableError(
+                f"剧本指针值不匹配 @0x{exe_off:x}: actual=0x{actual_ptr:08x} != expected=0x{expected_ptr:08x}"
+            )
+        if not (base_ram_addr <= actual_ptr < max_ptr_exclusive):
+            raise ExeFontTableError(
+                f"剧本指针越界 @0x{exe_off:x}: 0x{actual_ptr:08x}"
+            )
+        rel_off = actual_ptr - base_ram_addr
+        if rel_off not in valid_offs_by_label[label]:
+            raise ExeFontTableError(
+                f"剧本指针未指向合法压缩段起点 @0x{exe_off:x}: {label}+0x{rel_off:x}"
+            )
+        human_decompress(script_chunks_by_label[label], rel_off)
+    return len(sites)

@@ -483,6 +483,40 @@ def render_cjk_glyph_4bpp_drop_shadow(
     return bytes(buf)
 
 
+def render_cjk_glyph_4bpp_mono(
+    ch: str,
+    font_path: Path,
+    font_size: int = 14,
+) -> bytes:
+    """使用 1-bit 单色渲染生成超高压缩比 2 色字模（白前景 0 + 透明背景 4，无投影）。
+
+    专为 `KFONT` 极窄硬件 RAM 上限章节（如《究明篇》CAP8 41 扇区 / CAPA 40 扇区）设计。
+    """
+    font = _get_cached_font(font_path, font_size)
+    img = Image.new("1", (GLYPH_SIZE, GLYPH_SIZE), 0)
+    draw = ImageDraw.Draw(img)
+    bbox = draw.textbbox((0, 0), ch, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    ox = max(0, (15 - tw) // 2 - bbox[0])
+    oy = max(0, (15 - th) // 2 - bbox[1])
+    draw.text((ox, oy), ch, font=font, fill=1)
+    px = img.load()
+
+    grid = [[4] * GLYPH_SIZE for _ in range(GLYPH_SIZE)]
+    for y in range(GLYPH_SIZE):
+        for x in range(GLYPH_SIZE):
+            if px[x, y]:
+                grid[y][x] = 0
+
+    buf = bytearray(GLYPH_BYTES)
+    for y in range(GLYPH_SIZE):
+        for x_byte in range(8):
+            lo = grid[y][x_byte * 2] & 0x0F
+            hi = grid[y][x_byte * 2 + 1] & 0x0F
+            buf[y * 8 + x_byte] = lo | (hi << 4)
+    return bytes(buf)
+
+
 def rebuild_kfont_for_chinese(
     orig_bank: KFontBank,
     used_chars: list[str],

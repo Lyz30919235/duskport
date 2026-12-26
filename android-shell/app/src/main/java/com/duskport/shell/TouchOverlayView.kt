@@ -72,6 +72,8 @@ class TouchOverlayView(context: Context) : FrameLayout(context) {
                 setPadding(28, 8, 28, 8)
                 minHeight = 0
                 minimumHeight = 0
+                isFocusable = false
+                isFocusableInTouchMode = false
                 setOnClickListener { actionListener?.onOpenMenu() }
             }
             ps1MenuBtn = menuBtn

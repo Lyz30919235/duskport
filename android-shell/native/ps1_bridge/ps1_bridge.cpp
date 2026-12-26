@@ -157,6 +157,8 @@ const char* lookup_core_variable(const char* key) {
     if (std::strcmp(key, "pcsx_rearmed_cd_speed") == 0) return "1x";
     if (std::strcmp(key, "pcsx_rearmed_gpu_thread_rendering") == 0) return "sync";
     if (std::strcmp(key, "pcsx_rearmed_spu_thread") == 0) return "disabled";
+    if (std::strcmp(key, "pcsx_rearmed_memcard1") == 0) return "libretro";
+    if (std::strcmp(key, "pcsx_rearmed_memcard2") == 0) return "none";
     return nullptr;
 }
 
@@ -252,6 +254,10 @@ bool environment_cb(unsigned cmd, void* data) {
             if (data) *static_cast<unsigned*>(data) = 0;
             return true;
 
+        case RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION:
+            if (data) *static_cast<unsigned*>(data) = 0;
+            return true;
+
         case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
         case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
         case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
@@ -259,7 +265,6 @@ bool environment_cb(unsigned cmd, void* data) {
         case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
         case RETRO_ENVIRONMENT_SET_MESSAGE:
         case RETRO_ENVIRONMENT_SET_MEMORY_MAPS:
-        case RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION:
         case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:
         case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE:
             return true;

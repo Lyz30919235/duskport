@@ -2,6 +2,7 @@ package com.duskport.shell
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
@@ -56,6 +57,7 @@ class OriginalSettingsOverlay(context: Context) : FrameLayout(context) {
 
     private val windowBox: LinearLayout
     private val titleView: TextView
+    private val scrollView: ScrollView
     private val listContainer: LinearLayout
     private val footerView: LinearLayout
     private val confirmHint: TextView
@@ -75,7 +77,9 @@ class OriginalSettingsOverlay(context: Context) : FrameLayout(context) {
     init {
         setBackgroundColor(Color.argb(175, 0, 0, 0))
         isClickable = true
-        isFocusable = true
+        isFocusable = false
+        isFocusableInTouchMode = false
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         setOnClickListener { listener?.onClose() }
 
         val frameBg = if (isSpike) {
@@ -107,6 +111,8 @@ class OriginalSettingsOverlay(context: Context) : FrameLayout(context) {
             orientation = LinearLayout.VERTICAL
             background = frameBg
             isClickable = true
+            isFocusable = false
+            isFocusableInTouchMode = false
             setPadding(dp(if (isSpike) 22 else 4), dp(if (isSpike) 16 else 4), dp(if (isSpike) 22 else 4), dp(if (isSpike) 14 else 4))
         }
 
@@ -141,18 +147,20 @@ class OriginalSettingsOverlay(context: Context) : FrameLayout(context) {
             }
         )
 
-        val scroll = ScrollView(context).apply {
+        scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
+            isFocusable = false
+            isFocusableInTouchMode = false
         }
         listContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        scroll.addView(
+        scrollView.addView(
             listContainer,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         )
         contentRoot.addView(
-            scroll,
+            scrollView,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         )
 
@@ -453,6 +461,15 @@ class OriginalSettingsOverlay(context: Context) : FrameLayout(context) {
                     labelTv.setShadowLayer(1.5f, 1.2f, 1.2f, Color.BLACK)
                     valTv.setShadowLayer(1.5f, 1.2f, 1.2f, Color.BLACK)
                 }
+            }
+        }
+        rowViews.getOrNull(selectedIndex)?.let { selectedRow ->
+            scrollView.post {
+                scrollView.requestChildRectangleOnScreen(
+                    selectedRow,
+                    Rect(0, 0, selectedRow.width, selectedRow.height),
+                    true
+                )
             }
         }
     }

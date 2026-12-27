@@ -474,16 +474,32 @@ class LauncherActivity : AppCompatActivity() {
         else -> 0
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val overlay = settingsOverlay
+        if (overlay != null && overlay.isShowing()) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> overlay.moveSelection(-1)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> overlay.moveSelection(1)
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (event.repeatCount == 0) overlay.toggleCurrentSide()
+                    }
+                    KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> {
+                        if (event.repeatCount == 0) overlay.triggerSelected()
+                    }
+                    KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                        if (event.repeatCount == 0) overlay.hide()
+                    }
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val overlay = settingsOverlay
         if (overlay != null && overlay.isShowing()) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> { overlay.moveSelection(-1); return true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { overlay.moveSelection(1); return true }
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { overlay.toggleCurrentSide(); return true }
-                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> { overlay.triggerSelected(); return true }
-                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { overlay.hide(); return true }
-            }
             return true
         }
         val bit = mapKeyEventToPadBit(keyCode)

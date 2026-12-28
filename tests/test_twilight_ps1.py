@@ -252,3 +252,78 @@ def test_twilight_script_0x8900_narration_and_0x8200_choices(tmp_path: Path) -> 
         0x8D03, 20, 0x8302, 21, 0x8300, 0x8202, 24, 0x8200, 25,
         0x8600, 0x8A00, 0xFFFF,
     ]
+
+
+def test_twilight_script_inline_stage_controls_r012(tmp_path: Path) -> None:
+    # 覆盖 CAP0 seg015:t16 ([0xD800, 0x0004])、seg021:t09 ([0xD700, 0x0004])
+    # 以及 0xD603(0参)/0xD600(1参)/0xCF00(0参)/0xCE01(1参)/0xCE02(0参)/0xC819(1参) 混合流
+    seg_words = [
+        # seg015:t16 同型：0x8D03 チサト「 [D800 0004] でも、大丈夫 [nl][ctrl:840E] こんな [8302]…[8300][8600]
+        0x8D03, 1, 2, 3, 4, 0xD800, 0x0004, 5, 6, 7, 8, 9, 0x8100, 0x840E, 10, 11, 0x8302, 12, 0x8300, 0x8600,
+        # seg021:t09 同型：0x8D02 ミカ「 [D700 0004] ハニー♥ [8600]
+        0x8D02, 13, 14, 4, 0xD700, 0x0004, 15, 16, 17, 18, 0x8600,
+        # 变长参数混合：D603(0参) + D600 0007(1参) + CF00(0参) + CE01 0001(1参) + CE02(0参) + C819 007F(1参) + 正文
+        0xD603, 0xD600, 0x0007, 0xCF00, 0xCE01, 0x0001, 0xCE02, 0xC819, 0x007F, 5, 6, 0x8600, 0x8A00, 0xFFFF,
+    ]
+    chunk_path = tmp_path / "r012_test.bin"
+    chunk_path.write_bytes(human_compress_all([struct.pack(f"<{len(seg_words)}H", *seg_words)]))
+
+    # 注意故意把参数值 0x0001/0x0004/0x0007/0x007F 都映射成可识别字符，确认绝不被误抽成正文
+    jp_tbl = {
+        1: "チ", 2: "サ", 3: "ト", 4: "「",
+        5: "で", 6: "も", 7: "、", 8: "大", 9: "丈", 10: "こ", 11: "ん", 12: "…",
+        13: "ミ", 14: "カ", 15: "ハ", 16: "ニ", 17: "ー", 18: "♥",
+        0x7F: "プ",
+    }
+    ir = extract_twilight_ir(chunk_path, jp_tbl, glyph_count=200, rel_label="cap0")
+    assert [(ln.kind, ln.speaker, ln.src, ln.meta["start_op"]) for ln in ir] == [
+        ("dialogue", "speaker_03", "チサト「", "0x8D03"),
+        ("narration", "", "でも、大丈[nl][ctrl:840E]こん", "0xD800"),
+        ("narration", "", "…", "0x8302"),
+        ("dialogue", "speaker_02", "ミカ「", "0x8D02"),
+        ("narration", "", "ハニー♥", "0xD700"),
+        ("narration", "", "でも", "0xC819"),
+    ]
+
+    # 回写简体中文后二次解压：内联控制码及参数必须 100% 原样保留
+    c2i = {
+        "千": 30, "里": 31, "「": 4, "不": 32, "过": 33, "好": 34, "这": 35, "…": 12,
+        "美": 36, "香": 37, "甜": 38, "心": 39, "♥": 18, "对": 40, "了": 41, "　": 0,
+    }
+    dsts = ["千里「", "不过好[nl][ctrl:840E]这", "…", "美香「", "甜心♥", "对了"]
+    for ln, d in zip(ir, dsts):
+        ln.dst = d
+
+    rebuilt_path = tmp_path / "r012_zh.bin"
+    assert rebuild_twilight_chunk(chunk_path, ir, c2i, glyph_count=200, out_path=rebuilt_path) == len(ir)
+    re_segs = human_decompress_all(rebuilt_path.read_bytes())
+    re_words = list(struct.unpack(f"<{len(re_segs[0]) // 2}H", re_segs[0]))
+    assert re_words == [
+        0x8D03, 30, 31, 4, 0xD800, 0x0004, 32, 33, 34, 0x8100, 0x840E, 35, 0x8302, 12, 0x8300, 0x8600,
+        0x8D02, 36, 37, 4, 0xD700, 0x0004, 38, 39, 18, 0x8600,
+        0xD603, 0xD600, 0x0007, 0xCF00, 0xCE01, 0x0001, 0xCE02, 0xC819, 0x007F, 40, 41, 0x8600, 0x8A00, 0xFFFF,
+    ]
+
+
+def test_kfont_symbol_fallback_avoids_notdef_tofu() -> None:
+    """主字体缺失 ♥/♪ 时须自动回退至符号字体，绝不烘出 .notdef 豆腐块。"""
+    import pytest
+    from duskport.engines.ps1.kfont import (
+        DEFAULT_SYMBOL_FALLBACK_FONTS,
+        render_cjk_glyph_4bpp,
+        render_cjk_glyph_4bpp_drop_shadow,
+        render_cjk_glyph_4bpp_mono,
+    )
+
+    msyh = Path(r"C:\Windows\Fonts\msyh.ttc")
+    if not msyh.is_file() or not any(p.is_file() for p in DEFAULT_SYMBOL_FALLBACK_FONTS):
+        pytest.skip("本机未安装测试所需字体")
+
+    for render_fn in (render_cjk_glyph_4bpp, render_cjk_glyph_4bpp_drop_shadow, render_cjk_glyph_4bpp_mono):
+        notdef = render_fn("\uFFFF", msyh, 14)
+        for sym in ("♥", "♪"):
+            glyph = render_fn(sym, msyh, 14)
+            assert len(glyph) == 128
+            assert glyph != notdef, f"{sym} rendered as .notdef tofu in {render_fn.__name__}"
+            assert any(b != 0x44 for b in glyph), f"{sym} rendered blank in {render_fn.__name__}"
+

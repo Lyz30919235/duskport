@@ -369,6 +369,66 @@ def load_tbl_map(path: Path) -> dict[int, str]:
     return {int(item["id"]): str(item["char"]) for item in raw}
 
 
+_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+_NOTDEF_SIG_CACHE: dict[tuple[str, int], bytes] = {}
+
+DEFAULT_SYMBOL_FALLBACK_FONTS: tuple[Path, ...] = (
+    Path(r"C:\Windows\Fonts\YuGothR.ttc"),
+    Path(r"C:\Windows\Fonts\msgothic.ttc"),
+    Path(r"C:\Windows\Fonts\meiryo.ttc"),
+    Path(r"C:\Windows\Fonts\seguisym.ttf"),
+    Path(r"C:\Windows\Fonts\arial.ttf"),
+    Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+    Path("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf"),
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+)
+
+
+def _get_cached_font(font_path: Path, font_size: int) -> ImageFont.FreeTypeFont:
+    key = (str(font_path), font_size)
+    font = _FONT_CACHE.get(key)
+    if font is None:
+        font = ImageFont.truetype(str(font_path), font_size)
+        _FONT_CACHE[key] = font
+    return font
+
+
+def _glyph_probe_bytes(ch: str, font: ImageFont.FreeTypeFont) -> bytes:
+    im = Image.new("L", (24, 24), 0)
+    ImageDraw.Draw(im).text((2, 2), ch, fill=255, font=font)
+    return im.tobytes()
+
+
+def _notdef_signature(font_path: Path, font_size: int) -> bytes:
+    key = (str(font_path), font_size)
+    sig = _NOTDEF_SIG_CACHE.get(key)
+    if sig is None:
+        sig = _glyph_probe_bytes("\uFFFF", _get_cached_font(font_path, font_size))
+        _NOTDEF_SIG_CACHE[key] = sig
+    return sig
+
+
+def _resolve_font_for_char(ch: str, font_path: Path, font_size: int) -> ImageFont.FreeTypeFont:
+    """若主字体对 `ch` 缺失（渲染为 `.notdef` 豆腐块或空白），自动回退到包含该符号的字体。"""
+    primary = _get_cached_font(font_path, font_size)
+    if not ch or ch.isspace() or ch == "\uFFFF":
+        return primary
+    probe = _glyph_probe_bytes(ch, primary)
+    if any(probe) and probe != _notdef_signature(font_path, font_size):
+        return primary
+    for cand in DEFAULT_SYMBOL_FALLBACK_FONTS:
+        if not cand.is_file() or cand == font_path:
+            continue
+        try:
+            fb_font = _get_cached_font(cand, font_size)
+            fb_probe = _glyph_probe_bytes(ch, fb_font)
+            if any(fb_probe) and fb_probe != _notdef_signature(cand, font_size):
+                return fb_font
+        except OSError:
+            continue
+    return primary
+
+
 def render_cjk_glyph_4bpp(
     char: str,
     font_path: Path,
@@ -384,7 +444,7 @@ def render_cjk_glyph_4bpp(
     """
     canvas = Image.new("L", (GLYPH_SIZE, GLYPH_SIZE), 0)
     draw = ImageDraw.Draw(canvas)
-    font = ImageFont.truetype(str(font_path), font_size)
+    font = _resolve_font_for_char(char, font_path, font_size)
     bbox = draw.textbbox((0, 0), char, font=font)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
@@ -433,18 +493,6 @@ def render_cjk_glyph_4bpp(
     return bytes(buf)
 
 
-_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
-
-
-def _get_cached_font(font_path: Path, font_size: int) -> ImageFont.FreeTypeFont:
-    key = (str(font_path), font_size)
-    font = _FONT_CACHE.get(key)
-    if font is None:
-        font = ImageFont.truetype(str(font_path), font_size)
-        _FONT_CACHE[key] = font
-    return font
-
-
 def render_cjk_glyph_4bpp_drop_shadow(
     ch: str,
     font_path: Path,
@@ -454,7 +502,7 @@ def render_cjk_glyph_4bpp_drop_shadow(
 
     相较 4-邻域描边与灰阶抗锯齿，显著提升 Human LZ/RLE 压缩率，同时保留清晰 14px 汉字可读性与阴影层次。
     """
-    font = _get_cached_font(font_path, font_size)
+    font = _resolve_font_for_char(ch, font_path, font_size)
     img = Image.new("1", (GLYPH_SIZE, GLYPH_SIZE), 0)
     draw = ImageDraw.Draw(img)
     bbox = draw.textbbox((0, 0), ch, font=font)
@@ -492,7 +540,7 @@ def render_cjk_glyph_4bpp_mono(
 
     专为 `KFONT` 极窄硬件 RAM 上限章节（如《究明篇》CAP8 41 扇区 / CAPA 40 扇区）设计。
     """
-    font = _get_cached_font(font_path, font_size)
+    font = _resolve_font_for_char(ch, font_path, font_size)
     img = Image.new("1", (GLYPH_SIZE, GLYPH_SIZE), 0)
     draw = ImageDraw.Draw(img)
     bbox = draw.textbbox((0, 0), ch, font=font)

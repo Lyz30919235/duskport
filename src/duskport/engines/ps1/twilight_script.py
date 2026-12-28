@@ -11,12 +11,35 @@ from duskport.models import DuskIRLine
 from .human_lz import human_compress_all, human_decompress_all
 from .kfont import GLYPH_BYTES, KFontBank, render_cjk_glyph_4bpp
 
-# 控制码分类（基于实证《探索篇》10 块与《究明篇》13 块字节码流）
+# 控制码分类（基于实证《探索篇》10 块与《究明篇》13 块字节码流及 CAP0/CAP5.EXE 分发反汇编）
 _CTRL_TEXT_START_HI = {0x82, 0x83, 0x89, 0x8D}
 _CTRL_TEXT_PAGE_BREAK_HI = {0x86}
 _CTRL_TEXT_END_HI = {0x8A, 0xA8, 0xFF}
+# 经 CAP0.EXE (0x80049210..0x80049F70) 与 CAP5.EXE (0x8003A2D0..0x8003B0B0) 反汇编实证：
+# 0xC1..0xD9 演出/立绘/表情/音效/帧同步控制码及 0x8B/0x8C/0x8E/0x8F 执行后均不关闭文本框
+_CTRL_INLINE_KEEP_TEXT_HI = frozenset(range(0xC1, 0xDA)) | frozenset({0x8B, 0x8C, 0x8E, 0x8F})
 _CTRL_NEWLINE = 0x8100
 _CTRL_TOKEN_RE = re.compile(r"(\[nl\]|\[ctrl:([0-9A-Fa-f]{4})\])")
+
+
+def _ctrl_extra_words(word: int) -> int:
+    """返回 0xC0..0xFE 控制码紧随的额外 uint16 参数字数。
+
+    依据《探索篇》CAP0.EXE 与《究明篇》CAP5.EXE 完全同源的剧本 VM 分发树实证：
+    - `0xC1/0xC8/0xCD/0xD0/0xD1/0xD2` 固定消耗 1 个额外参数 word；
+    - `0xD6/0xD7/0xD8` 仅在低字节 `< 2` 时消耗 1 个额外参数 word；
+    - `0xCE` 仅在低字节为 `1/3/4` 时消耗 1 个额外参数 word；
+    - 其余 `0xC0..0xFE` 控制码不消耗额外参数 word。
+    """
+    hi = word >> 8
+    lo = word & 0xFF
+    if hi in (0xC1, 0xC8, 0xCD, 0xD0, 0xD1, 0xD2):
+        return 1
+    if hi in (0xD6, 0xD7, 0xD8):
+        return 1 if lo < 2 else 0
+    if hi == 0xCE:
+        return 1 if lo in (1, 3, 4) else 0
+    return 0
 
 # 经实盘《黄昏症候群探索篇》序章 KFONT.CDB/chunk_000 与 K0LINK.CDB/chunk_013 全锚点精确核定的码表
 TWILIGHT_CAP0_HIRA = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"
@@ -384,10 +407,14 @@ def parse_twilight_chunk(chunk_path: Path, glyph_count: int) -> list[dict[str, o
                     in_text = True
                     start_op = w
                     speaker_id = f"speaker_{w & 0xFF:02d}" if hi == 0x8D else ""
+                    tokens.append({"type": "ctrl", "words": [w]})
+                    i += 1
                 else:
+                    extra = _ctrl_extra_words(w) if w >= 0xC000 and w != 0xFFFF else 0
+                    end = min(n, i + 1 + extra)
                     prev_ctrl = w
-                tokens.append({"type": "ctrl", "words": [w]})
-                i += 1
+                    tokens.append({"type": "ctrl", "words": words[i:end]})
+                    i = end
                 continue
 
             # 处于文本区内：硬结束码（关窗 / 选项结束 / 段结束）
@@ -434,6 +461,19 @@ def parse_twilight_chunk(chunk_path: Path, glyph_count: int) -> list[dict[str, o
                     text_start_idx = i
                 text_words.append(w)
                 i += 1
+                continue
+
+            # 文本区内穿插的演出/立绘/表情/音效控制码：保留其参数并维持文本框开启
+            if hi in _CTRL_INLINE_KEEP_TEXT_HI:
+                _flush_text()
+                extra = _ctrl_extra_words(w) if w >= 0xC000 else 0
+                end = min(n, i + 1 + extra)
+                in_text = True
+                start_op = w
+                speaker_id = ""
+                prev_ctrl = w
+                tokens.append({"type": "ctrl", "words": words[i:end]})
+                i = end
                 continue
 
             # 遇到其他未知高字节控制码时先结束当前文本段并原样保留控制码

@@ -62,7 +62,10 @@ build_krkrsdl2() {
     -DANDROID_ABI="$ABI" \
     -DANDROID_PLATFORM=android-24 \
     -DANDROID_STL=c++_static \
-    -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    -DHAVE_GCC_WDECLARATION_AFTER_STATEMENT=OFF \
+    -DHAVE_GCC_WERROR_DECLARATION_AFTER_STATEMENT=OFF
   cmake --build "$repo/build-$ABI" --parallel
 
   local target_dir="$OUT_DIR/kirikiri2/$ABI"
@@ -127,6 +130,9 @@ build_onscripter() {
     -DANDROID_STL=c++_static \
     -DANDROID_ARM_NEON=TRUE \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    -DHAVE_GCC_WDECLARATION_AFTER_STATEMENT=OFF \
+    -DHAVE_GCC_WERROR_DECLARATION_AFTER_STATEMENT=OFF \
     -Wno-dev
   cmake --build "$repo/build-$ABI" --parallel
 

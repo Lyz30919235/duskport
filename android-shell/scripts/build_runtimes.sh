@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # DuskPort 开源视觉小说运行时底座可审计源码编译脚本
-# 支持编译 krkrsdl2、ONScripter-Jh 与 PCSX-ReARMed libretro + DuskPort PS1 JNI 桥接库
+# 支持编译 krkrsdl2、OnscripterYuri (ONScripter-Jh Android 分支) 与 PCSX-ReARMed libretro + DuskPort PS1 JNI 桥接库
 set -euo pipefail
 
 ENGINE="${1:-all}"
@@ -17,40 +17,137 @@ fi
 
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
+inspect_and_checksum_dir() {
+  local target_dir="$1"
+  echo ">>> 核查原生库架构与动态依赖 ($target_dir)..."
+  local readelf_bin=""
+  readelf_bin="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name "llvm-readelf" -type f -print -quit || true)"
+  local so_files=()
+  while IFS= read -r f; do
+    so_files+=("$f")
+  done < <(find "$target_dir" -maxdepth 1 -name "*.so" -type f | sort)
+
+  if [[ "${#so_files[@]}" -eq 0 ]]; then
+    echo "错误：$target_dir 下未找到任何 .so 文件。" >&2
+    exit 1
+  fi
+
+  for so in "${so_files[@]}"; do
+    ls -lh "$so"
+    if command -v file >/dev/null 2>&1; then
+      file "$so"
+    fi
+    if [[ -n "$readelf_bin" ]]; then
+      "$readelf_bin" -h "$so" | grep -E "Class:|Machine:|Type:" || true
+      "$readelf_bin" -d "$so" | grep -E "NEEDED|SONAME" || true
+    fi
+  done
+
+  (
+    cd "$target_dir"
+    sha256sum *.so > SHA256SUMS.txt
+  )
+  cat "$target_dir/SHA256SUMS.txt"
+}
+
 build_krkrsdl2() {
   echo ">>> 构建 krkrsdl2 ($ABI)..."
   local repo="$WORK_DIR/krkrsdl2"
   if [[ ! -d "$repo" ]]; then
-    git clone --depth 1 --recurse-submodules https://github.com/krkrsdl2/krkrsdl2.git "$repo"
+    git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/krkrsdl2/krkrsdl2.git "$repo"
   fi
   cmake -S "$repo" -B "$repo/build-$ABI" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$ABI" \
     -DANDROID_PLATFORM=android-24 \
+    -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Release
   cmake --build "$repo/build-$ABI" --parallel
-  mkdir -p "$OUT_DIR/kirikiri2/$ABI"
-  find "$repo/build-$ABI" -name "libkrkrsdl2*.so" -exec cp -f {} "$OUT_DIR/kirikiri2/$ABI/libkrkrsdl2.so" \;
+
+  local target_dir="$OUT_DIR/kirikiri2/$ABI"
+  mkdir -p "$target_dir"
+
+  # krkrsdl2 在 Android 平台默认将主库 OUTPUT_NAME 设为 "main" (libmain.so)，并动态链接 libSDL2.so
+  local main_so=""
+  main_so="$(find "$repo/build-$ABI" -maxdepth 3 \( -name "libkrkrsdl2*.so" -o -name "libmain.so" \) -type f -print -quit || true)"
+  if [[ -z "$main_so" || ! -s "$main_so" ]]; then
+    echo "错误：未在 $repo/build-$ABI 下找到 libmain.so 或 libkrkrsdl2*.so。" >&2
+    find "$repo/build-$ABI" -name "*.so" -ls >&2 || true
+    exit 1
+  fi
+  cp -f "$main_so" "$target_dir/libkrkrsdl2.so"
+
+  local sdl_so=""
+  sdl_so="$(find "$repo/build-$ABI" -name "libSDL2.so" -type f -print -quit || true)"
+  if [[ -n "$sdl_so" && -s "$sdl_so" ]]; then
+    cp -f "$sdl_so" "$target_dir/libSDL2.so"
+  fi
+
+  test -s "$target_dir/libkrkrsdl2.so"
+  inspect_and_checksum_dir "$target_dir"
 }
 
 build_onscripter() {
-  echo ">>> 构建 ONScripter-Jh ($ABI)..."
-  local repo="$WORK_DIR/ONScripter-Jh"
+  echo ">>> 构建 OnscripterYuri / ONScripter-Jh Android ($ABI)..."
+  local repo="$WORK_DIR/OnscripterYuri"
   if [[ ! -d "$repo" ]]; then
-    git clone --depth 1 https://github.com/jh10001/ONScripter-Jh.git "$repo"
+    git clone --depth 1 https://github.com/YuriSizuku/OnscripterYuri.git "$repo"
   fi
-  if [[ -f "$repo/CMakeLists.txt" ]]; then
-    cmake -S "$repo" -B "$repo/build-$ABI" -G Ninja \
-      -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-      -DANDROID_ABI="$ABI" \
-      -DANDROID_PLATFORM=android-24 \
-      -DCMAKE_BUILD_TYPE=Release
-    cmake --build "$repo/build-$ABI" --parallel
-    mkdir -p "$OUT_DIR/nscripter/$ABI"
-    find "$repo/build-$ABI" -name "libonscripter*.so" -exec cp -f {} "$OUT_DIR/nscripter/$ABI/libonscripter.so" \;
-  else
-    echo "提示：请在 Android Studio 打开 $repo 中的 Android 工程完成依赖同步并导出 .so。" >&2
+
+  # 复用上游 script/_fetch.sh 拉取经声明的开源第三方依赖源码 (bzip2 / lua / SDL2 系列)
+  (
+    cd "$repo/script"
+    CMAKELISTS_PATH="$repo"
+    # shellcheck disable=SC1091
+    source ./_fetch.sh
+    prepare_port() {
+      if [[ -f "$1/external/download.sh" ]]; then
+        chmod +x "$1/external/download.sh"
+        "$1/external/download.sh"
+      fi
+    }
+    fetch_bz2 && prepare_port "$BZ2_SRC"
+    fetch_lua && prepare_port "$LUA_SRC"
+    fetch_sdl2 && prepare_port "$SDL2_SRC"
+    fetch_sdl2_image && prepare_port "$SDL2_IMAGE_SRC"
+    fetch_sdl2_ttf && prepare_port "$SDL2_TTF_SRC"
+    fetch_sdl2_mixer && prepare_port "$SDL2_MIXER_SRC"
+  )
+
+  rm -rf "$repo/build_android" "$repo/build-$ABI"
+  cmake -S "$repo/src/onsyuri_android/app/cpp" -B "$repo/build-$ABI" -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI="$ABI" \
+    -DANDROID_PLATFORM=android-24 \
+    -DANDROID_STL=c++_static \
+    -DANDROID_ARM_NEON=TRUE \
+    -DCMAKE_BUILD_TYPE=Release \
+    -Wno-dev
+  cmake --build "$repo/build-$ABI" --parallel
+
+  local target_dir="$OUT_DIR/nscripter/$ABI"
+  mkdir -p "$target_dir"
+
+  local ons_so=""
+  ons_so="$(find "$repo/build-$ABI" "$repo/build_android" -name "libonsyuri.so" -o -name "libonscripter*.so" 2>/dev/null | head -n 1 || true)"
+  if [[ -z "$ons_so" || ! -s "$ons_so" ]]; then
+    echo "错误：未找到编译产出的 libonsyuri.so / libonscripter*.so。" >&2
+    find "$repo/build-$ABI" "$repo/build_android" -name "*.so" -ls >&2 || true
+    exit 1
   fi
+  cp -f "$ons_so" "$target_dir/libonscripter.so"
+
+  # 同目录收齐其 DT_NEEDED 依赖动态库，确保 Android 壳层运行时零缺库
+  for dep in libSDL2.so libSDL2_image.so libSDL2_ttf.so libSDL2_mixer.so libjpeg.so liblua.so libbz2.so; do
+    local dep_so=""
+    dep_so="$(find "$repo/build-$ABI" "$repo/build_android" -name "$dep" -type f 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$dep_so" && -s "$dep_so" ]]; then
+      cp -f "$dep_so" "$target_dir/$dep"
+    fi
+  done
+
+  test -s "$target_dir/libonscripter.so"
+  inspect_and_checksum_dir "$target_dir"
 }
 
 build_ps1_bridge() {
@@ -103,26 +200,7 @@ build_ps1() {
   test -s "$target_dir/libpcsx_rearmed_libretro_android.so"
 
   build_ps1_bridge
-
-  echo ">>> 核查 PS1 原生库架构与动态依赖 ($target_dir)..."
-  local readelf_bin=""
-  readelf_bin="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name "llvm-readelf" -type f -print -quit || true)"
-  for so in "$target_dir/libpcsx_rearmed_libretro_android.so" "$target_dir/libduskport_libretro_bridge.so"; do
-    ls -lh "$so"
-    if command -v file >/dev/null 2>&1; then
-      file "$so"
-    fi
-    if [[ -n "$readelf_bin" ]]; then
-      "$readelf_bin" -h "$so" | grep -E "Class:|Machine:|Type:" || true
-      "$readelf_bin" -d "$so" | grep -E "NEEDED|SONAME" || true
-    fi
-  done
-
-  (
-    cd "$target_dir"
-    sha256sum libpcsx_rearmed_libretro_android.so libduskport_libretro_bridge.so > SHA256SUMS.txt
-  )
-  cat "$target_dir/SHA256SUMS.txt"
+  inspect_and_checksum_dir "$target_dir"
 }
 
 case "$ENGINE" in

@@ -13,7 +13,7 @@ on:
       engine:
         description: "选择要编译的运行时底座 (all / kirikiri2 / nscripter / ps1)"
         required: true
-        default: "ps1"
+        default: "all"
       abi:
         description: "目标 ABI"
         required: true
@@ -25,8 +25,13 @@ permissions:
 jobs:
   build-runtimes:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [kirikiri2, nscripter, ps1]
+    if: ${{ github.event_name == 'push' || github.event.inputs.engine == 'all' || github.event.inputs.engine == matrix.engine }}
     env:
-      TARGET_ENGINE: ${{ github.event.inputs.engine || 'ps1' }}
+      TARGET_ENGINE: ${{ matrix.engine }}
       TARGET_ABI: ${{ github.event.inputs.abi || 'arm64-v8a' }}
     steps:
       - name: Checkout repository
@@ -39,10 +44,10 @@ jobs:
           java-version: "17"
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake zip file g++ zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake zip file g++ zlib1g-dev curl tar
 
       - name: Run host C++ DPD1 delta self-test
-        if: env.TARGET_ENGINE == 'ps1' || env.TARGET_ENGINE == 'all'
+        if: matrix.engine == 'ps1'
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra \
             android-shell/native/ps1_bridge/ps1_delta.cpp \
@@ -61,40 +66,37 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           chmod +x android-shell/scripts/build_runtimes.sh
-          ./android-shell/scripts/build_runtimes.sh "$TARGET_ENGINE" "$TARGET_ABI" 2>&1 | tee /tmp/build_runtimes.log
+          ./android-shell/scripts/build_runtimes.sh "$TARGET_ENGINE" "$TARGET_ABI" 2>&1 | tee "/tmp/build_runtimes_${TARGET_ENGINE}.log"
 
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-failure
-          path: /tmp/build_runtimes.log
+          name: build-log-failure-${{ matrix.engine }}-${{ env.TARGET_ABI }}
+          path: /tmp/build_runtimes_${{ matrix.engine }}.log
 
       - name: Upload prebuilt jniLibs artifact
         uses: actions/upload-artifact@v4
         with:
-          name: duskport-prebuilt-jniLibs-${{ env.TARGET_ABI }}
-          path: android-shell/prebuilt_jniLibs/
+          name: duskport-prebuilt-jniLibs-${{ matrix.engine }}-${{ env.TARGET_ABI }}
+          path: android-shell/prebuilt_jniLibs/${{ matrix.engine }}/
           if-no-files-found: error
 
-      - name: Publish PS1 runtime prerelease archive
-        if: env.TARGET_ENGINE == 'ps1' || env.TARGET_ENGINE == 'all'
+      - name: Publish runtime prerelease archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="runtime-ps1-${TARGET_ABI}"
-          ZIP_NAME="duskport-ps1-${TARGET_ABI}-so.zip"
-          PS1_DIR="android-shell/prebuilt_jniLibs/ps1/${TARGET_ABI}"
-          test -s "$PS1_DIR/libpcsx_rearmed_libretro_android.so"
-          test -s "$PS1_DIR/libduskport_libretro_bridge.so"
-          test -s "$PS1_DIR/SHA256SUMS.txt"
-          (cd "$PS1_DIR" && zip -9 "$GITHUB_WORKSPACE/$ZIP_NAME" libpcsx_rearmed_libretro_android.so libduskport_libretro_bridge.so SHA256SUMS.txt)
+          TAG="runtime-${TARGET_ENGINE}-${TARGET_ABI}"
+          ZIP_NAME="duskport-${TARGET_ENGINE}-${TARGET_ABI}-so.zip"
+          LIB_DIR="android-shell/prebuilt_jniLibs/${TARGET_ENGINE}/${TARGET_ABI}"
+          test -s "$LIB_DIR/SHA256SUMS.txt"
+          (cd "$LIB_DIR" && zip -9 "$GITHUB_WORKSPACE/$ZIP_NAME" *.so SHA256SUMS.txt)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ZIP_NAME" --clobber
           else
             gh release create "$TAG" "$ZIP_NAME" \
               --prerelease \
-              --title "DuskPort PS1 Runtime (${TARGET_ABI})" \
-              --notes "由 GitHub Actions 从开源仓库 libretro/pcsx_rearmed 与本仓库 android-shell/native/ps1_bridge 编译生成，不含任何商业游戏数据。"
+              --title "DuskPort ${TARGET_ENGINE} Runtime (${TARGET_ABI})" \
+              --notes "由 GitHub Actions 从开源上游源码交叉编译生成，不含任何商业游戏数据。"
           fi

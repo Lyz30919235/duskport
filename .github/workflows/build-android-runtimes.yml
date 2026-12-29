@@ -23,13 +23,27 @@ permissions:
   contents: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      engines: ${{ steps.set-matrix.outputs.engines }}
+    steps:
+      - id: set-matrix
+        run: |
+          ENGINE="${{ github.event.inputs.engine || 'all' }}"
+          if [ "$ENGINE" = "all" ]; then
+            echo 'engines=["kirikiri2","nscripter","ps1"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "engines=[\"$ENGINE\"]" >> "$GITHUB_OUTPUT"
+          fi
+
   build-runtimes:
+    needs: plan
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        engine: [kirikiri2, nscripter, ps1]
-    if: ${{ github.event_name == 'push' || github.event.inputs.engine == 'all' || github.event.inputs.engine == matrix.engine }}
+        engine: ${{ fromJson(needs.plan.outputs.engines) }}
     env:
       TARGET_ENGINE: ${{ matrix.engine }}
       TARGET_ABI: ${{ github.event.inputs.abi || 'arm64-v8a' }}

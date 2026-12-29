@@ -54,8 +54,9 @@ build_krkrsdl2() {
   echo ">>> 构建 krkrsdl2 ($ABI)..."
   local repo="$WORK_DIR/krkrsdl2"
   if [[ ! -d "$repo" ]]; then
-    git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/krkrsdl2/krkrsdl2.git "$repo"
+    git clone --depth 1 --recurse-submodules https://github.com/krkrsdl2/krkrsdl2.git "$repo"
   fi
+  git -C "$repo" submodule update --init --recursive
   cmake -S "$repo" -B "$repo/build-$ABI" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$ABI" \
@@ -95,15 +96,18 @@ build_onscripter() {
   fi
 
   # 复用上游 script/_fetch.sh 拉取经声明的开源第三方依赖源码 (bzip2 / lua / SDL2 系列)
+  sed -i 's/\r$//' "$repo"/script/*.sh
   (
+    set +u
     cd "$repo/script"
     CMAKELISTS_PATH="$repo"
     # shellcheck disable=SC1091
     source ./_fetch.sh
     prepare_port() {
       if [[ -f "$1/external/download.sh" ]]; then
+        sed -i 's/\r$//' "$1/external/download.sh"
         chmod +x "$1/external/download.sh"
-        "$1/external/download.sh"
+        (cd "$1" && bash ./external/download.sh)
       fi
     }
     fetch_bz2 && prepare_port "$BZ2_SRC"
@@ -113,6 +117,7 @@ build_onscripter() {
     fetch_sdl2_ttf && prepare_port "$SDL2_TTF_SRC"
     fetch_sdl2_mixer && prepare_port "$SDL2_MIXER_SRC"
   )
+  ls -la "$repo/thirdparty/port" "$repo/thirdparty/port/SDL2_image-2.6.3/external"
 
   rm -rf "$repo/build_android" "$repo/build-$ABI"
   cmake -S "$repo/src/onsyuri_android/app/cpp" -B "$repo/build-$ABI" -G Ninja \

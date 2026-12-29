@@ -58,7 +58,7 @@ jobs:
           java-version: "17"
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake zip file g++ zlib1g-dev curl tar
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config python3 ninja-build cmake zip file g++ zlib1g-dev curl tar
 
       - name: Run host C++ DPD1 delta self-test
         if: matrix.engine == 'ps1'
@@ -79,6 +79,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
+          set -euo pipefail
           chmod +x android-shell/scripts/build_runtimes.sh
           ./android-shell/scripts/build_runtimes.sh "$TARGET_ENGINE" "$TARGET_ABI" 2>&1 | tee "/tmp/build_runtimes_${TARGET_ENGINE}.log"
 
@@ -88,6 +89,23 @@ jobs:
         with:
           name: build-log-failure-${{ matrix.engine }}-${{ env.TARGET_ABI }}
           path: /tmp/build_runtimes_${{ matrix.engine }}.log
+
+      - name: Publish failure diagnostic tail
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          LOG="/tmp/build_runtimes_${TARGET_ENGINE}.log"
+          if [[ -s "$LOG" ]]; then
+            tail -n 200 "$LOG" > "/tmp/fail_${TARGET_ENGINE}_${TARGET_ABI}.txt"
+            if gh release view "runtime-ci-diag" >/dev/null 2>&1; then
+              gh release upload "runtime-ci-diag" "/tmp/fail_${TARGET_ENGINE}_${TARGET_ABI}.txt" --clobber
+            else
+              gh release create "runtime-ci-diag" "/tmp/fail_${TARGET_ENGINE}_${TARGET_ABI}.txt" \
+                --prerelease --title "Runtime CI Build Diagnostics" --notes "Open-source CMake/NDK build failure tails."
+            fi
+          fi
 
       - name: Upload prebuilt jniLibs artifact
         uses: actions/upload-artifact@v4
